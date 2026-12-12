@@ -40,11 +40,10 @@ jobs:
       - uses: actions/checkout@v4
 
       # ---------- 准备被测系统：拉取若依源码并构建 ----------
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
-          cache: maven
 
       - name: 克隆若依后端
         run: git clone --depth 1 -b springboot3 https://github.com/yangzongzhuan/RuoYi-Vue.git /tmp/ruoyi
