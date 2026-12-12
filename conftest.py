@@ -1,0 +1,216 @@
+"""共享 fixture：API 客户端、登录 token、MySQL 直连、用户数据工厂。
+
+所有连接参数都支持环境变量覆盖，本机默认值对应 docker 起的若依环境。
+"""
+from __future__ import annotations
+
+import os
+import platform
+import uuid
+from importlib.metadata import version
+from pathlib import Path
+from typing import Any, Callable, Iterator
+
+import pytest
+import redis
+
+from client.ruoyi_client import RuoYiClient
+from db.mysql_client import MySQLClient
+
+BASE_URL = os.getenv("RUOYI_BASE_URL", "http://localhost:8080")
+ADMIN_USERNAME = os.getenv("RUOYI_USERNAME", "admin")
+ADMIN_PASSWORD = os.getenv("RUOYI_PASSWORD", "admin123")
+
+MYSQL_HOST = os.getenv("MYSQL_HOST", "127.0.0.1")
+MYSQL_PORT = int(os.getenv("MYSQL_PORT", "3306"))
+MYSQL_USER = os.getenv("MYSQL_USER", "root")
+MYSQL_PASSWORD = os.getenv("MYSQL_PASSWORD", "123456")
+MYSQL_DATABASE = os.getenv("MYSQL_DATABASE", "ry-vue")
+
+REDIS_HOST = os.getenv("REDIS_HOST", "127.0.0.1")
+REDIS_PORT = int(os.getenv("REDIS_PORT", "6379"))
+REDIS_DB = int(os.getenv("REDIS_DB", "0"))
+
+
+def pytest_sessionstart(session):
+    """有 --alluredir 时，顺手写入报告的环境信息。"""
+    allure_dir = getattr(session.config.option, "allure_report_dir", None)
+    if not allure_dir:
+        return
+
+    out_dir = Path(allure_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    lines = [
+        f"OS={platform.platform()}",
+        f"Python={platform.python_version()}",
+        f"pytest={version('pytest')}",
+        f"requests={version('requests')}",
+        f"API_BASE_URL={BASE_URL}",
+        f"MySQL={MYSQL_HOST}:{MYSQL_PORT}/{MYSQL_DATABASE}",
+        f"Redis={REDIS_HOST}:{REDIS_PORT}",
+    ]
+    (out_dir / "environment.properties").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+@pytest.fixture(scope="session")
+def redis_client() -> Iterator[redis.Redis]:
+    r = redis.Redis(host=REDIS_HOST, port=REDIS_PORT, db=REDIS_DB, decode_responses=True)
+    yield r
+    r.close()
+
+
+def _captcha_reader(redis_client: redis.Redis) -> Callable[[str], str]:
+    """从 Redis 读验证码答案：若依把算术结果写进 captcha_codes:<uuid>。
+
+    值经 JSON 序列化写入，形如 "14"（带引号），需要去掉。
+    """
+
+    def read(uuid_str: str) -> str:
+        value = redis_client.get(f"captcha_codes:{uuid_str}")
+        assert value, f"Redis 中找不到验证码 captcha_codes:{uuid_str}"
+        return value.strip('"')
+
+    return read
+
+
+@pytest.fixture(scope="session")
+def client(redis_client: redis.Redis) -> Iterator[RuoYiClient]:
+    c = RuoYiClient(BASE_URL, _captcha_reader(redis_client))
+    yield c
+    c.close()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def clear_login_retry(redis_client: redis.Redis) -> None:
+    """清掉 admin 的密码错误计数。
+
+    若依同一账号连续 5 次密码错误会锁 10 分钟（user.password.maxRetryCount），
+    负向用例多跑几次就会把 admin 锁死，所以会话开始时先清零。
+    """
+    redis_client.delete(f"pwd_err_cnt:{ADMIN_USERNAME}")
+
+
+@pytest.fixture(scope="session")
+def token(client: RuoYiClient) -> str:
+    """整个会话登录一次，复用 token（有效期 30 分钟，够一次全量跑完）。"""
+    resp = client.login(ADMIN_USERNAME, ADMIN_PASSWORD)
+    body = resp.json()
+    assert body.get("code") == 200 and body.get("token"), f"登录失败：{resp.text}"
+    return body["token"]
+
+
+@pytest.fixture(scope="session")
+def db() -> Iterator[MySQLClient]:
+    conn = MySQLClient(MYSQL_HOST, MYSQL_PORT, MYSQL_USER, MYSQL_PASSWORD, MYSQL_DATABASE)
+    yield conn
+    conn.close()
+
+
+def user_payload(**overrides: Any) -> dict[str, Any]:
+    """一份合法的用户数据；账号带随机后缀，避免和历史数据撞车。"""
+    suffix = uuid.uuid4().hex[:6]
+    payload = {
+        "userName": f"auto_{suffix}",
+        "nickName": f"自动化_{suffix}",
+        "password": "Auto@123456",
+        "deptId": 100,
+        "email": f"{suffix}@example.com",
+        "phonenumber": "13800138000",
+        "sex": "0",
+        "status": "0",
+        "roleIds": [],
+        "postIds": [],
+        "remark": "pytest 自动创建",
+    }
+    payload.update(overrides)
+    return payload
+
+
+@pytest.fixture
+def user_factory(client: RuoYiClient, token: str, db: MySQLClient):
+    """通过接口创建用户，用例结束后物理删除，接口和数据库两边都不留垃圾。"""
+    created: list[tuple[int, str]] = []
+
+    def create(**overrides: Any) -> dict[str, Any]:
+        payload = user_payload(**overrides)
+        resp = client.create_user(token, payload)
+        body = resp.json()
+        assert body.get("code") == 200, f"创建用户失败：{resp.text}"
+        row = db.query_one(
+            "select user_id from sys_user where user_name = %s", (payload["userName"],)
+        )
+        assert row, "接口返回成功但库里查不到用户"
+        created.append((row["user_id"], payload["userName"]))
+        return {**payload, "userId": row["user_id"]}
+
+    yield create
+
+    for user_id, user_name in created:
+        try:
+            client.delete_user(token, str(user_id))
+        except Exception:
+            pass
+        try:
+            db.execute("delete from sys_user_role where user_id = %s", (user_id,))
+            db.execute("delete from sys_user_post where user_id = %s", (user_id,))
+            db.execute("delete from sys_user where user_id = %s", (user_id,))
+        except Exception:
+            pass
+
+
+@pytest.fixture
+def restricted_role(client: RuoYiClient, token: str, db: MySQLClient):
+    """创建一个没有任何菜单权限的角色，用来验证 403 边界。
+
+    不用种子里的「普通角色」：默认数据给它配了 85 个菜单（含增删改），
+    用它测不出真正的无权限行为。
+    """
+    suffix = uuid.uuid4().hex[:6]
+    payload = {
+        "roleName": f"无权限_{suffix}",
+        "roleKey": f"auto_{suffix}",
+        "roleSort": 99,
+        "status": "0",
+        "menuIds": [],
+        "deptIds": [],
+        "remark": "pytest 自动创建",
+    }
+    resp = client.create_role(token, payload)
+    assert resp.json().get("code") == 200, f"创建角色失败：{resp.text}"
+    row = db.query_one("select role_id from sys_role where role_key = %s", (payload["roleKey"],))
+    assert row, "接口返回成功但库里查不到角色"
+
+    yield {**payload, "roleId": row["role_id"]}
+
+    try:
+        client.delete_role(token, str(row["role_id"]))
+    except Exception:
+        pass
+    for table in ("sys_role_menu", "sys_user_role"):
+        db.execute(f"delete from {table} where role_id = %s", (row["role_id"],))
+    db.execute("delete from sys_role where role_id = %s", (row["role_id"],))
+
+
+@pytest.fixture
+def restricted_user(user_factory, restricted_role):
+    """挂了无权限角色的普通账号。"""
+    return user_factory(roleIds=[restricted_role["roleId"]])
+
+
+@pytest.fixture
+def restricted_token(client: RuoYiClient, restricted_user):
+    resp = client.login(restricted_user["userName"], restricted_user["password"])
+    body = resp.json()
+    assert body.get("code") == 200 and body.get("token"), f"受限用户登录失败：{resp.text}"
+    return body["token"]
+
+
+@pytest.fixture
+def lockout_user(user_factory, redis_client: redis.Redis):
+    """专供登录失败/锁定用例的一次性账号。
+
+    锁定计数按用户名记，用完必须清掉 pwd_err_cnt，否则会留下 10 分钟残留。
+    """
+    user = user_factory()
+    yield user
+    redis_client.delete(f"pwd_err_cnt:{user['userName']}")

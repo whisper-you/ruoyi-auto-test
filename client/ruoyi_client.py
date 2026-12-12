@@ -1,0 +1,174 @@
+"""若依后端接口客户端。
+
+地址拼接、超时、token 请求头都收在这里，测试文件只表达业务语义。
+验证码不靠人眼看图：若依把算术答案写进 Redis 的 captcha_codes:<uuid>，
+通过注入的 captcha_reader 读出来即可自动登录。
+"""
+from __future__ import annotations
+
+from typing import Any, Callable
+
+import allure
+import requests
+
+TIMEOUT = 15
+
+
+class RuoYiClient:
+    def __init__(self, base_url: str, captcha_reader: Callable[[str], str]):
+        self.base_url = base_url.rstrip("/")
+        self.session = requests.Session()
+        self.session.headers["Accept"] = "application/json"
+        self._captcha_reader = captcha_reader
+
+    def close(self) -> None:
+        self.session.close()
+
+    def auth_headers(self, token: str | None) -> dict[str, str]:
+        return {"Authorization": f"Bearer {token}"} if token else {}
+
+    def _url(self, path: str) -> str:
+        return f"{self.base_url}{path}"
+
+    # ---------- 认证 ----------
+
+    @allure.step("请求验证码")
+    def captcha(self) -> requests.Response:
+        return self.session.get(self._url("/captchaImage"), timeout=TIMEOUT)
+
+    def solve_captcha(self) -> tuple[str, str]:
+        """返回 (uuid, 验证码答案)。答案从 Redis 读取，测试无需识图。"""
+        data = self.captcha().json()
+        uuid = data["uuid"]
+        return uuid, self._captcha_reader(uuid)
+
+    @allure.step("登录：{username}")
+    def login(
+        self,
+        username: str,
+        password: str,
+        *,
+        code: str | None = None,
+        uuid: str | None = None,
+    ) -> requests.Response:
+        if uuid is None:
+            uuid, code = self.solve_captcha()
+        return self.session.post(
+            self._url("/login"),
+            json={"username": username, "password": password, "code": code, "uuid": uuid},
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("获取当前登录用户信息")
+    def get_info(self, token: str | None = None) -> requests.Response:
+        return self.session.get(
+            self._url("/getInfo"), headers=self.auth_headers(token), timeout=TIMEOUT
+        )
+
+    # ---------- 用户管理 ----------
+
+    @allure.step("查询用户列表")
+    def list_users(self, token: str | None, **params: Any) -> requests.Response:
+        return self.session.get(
+            self._url("/system/user/list"),
+            params=params or None,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("查询用户详情：{user_id}")
+    def get_user(self, token: str | None, user_id: int) -> requests.Response:
+        return self.session.get(
+            self._url(f"/system/user/{user_id}"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("新增用户")
+    def create_user(self, token: str | None, payload: dict[str, Any]) -> requests.Response:
+        return self.session.post(
+            self._url("/system/user"),
+            json=payload,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("修改用户")
+    def update_user(self, token: str | None, payload: dict[str, Any]) -> requests.Response:
+        return self.session.put(
+            self._url("/system/user"),
+            json=payload,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("删除用户：{user_ids}")
+    def delete_user(self, token: str | None, user_ids: str) -> requests.Response:
+        return self.session.delete(
+            self._url(f"/system/user/{user_ids}"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    # ---------- 其它系统管理 ----------
+
+    @allure.step("查询角色列表")
+    def list_roles(self, token: str | None, **params: Any) -> requests.Response:
+        return self.session.get(
+            self._url("/system/role/list"),
+            params=params or None,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("查询部门列表")
+    def list_depts(self, token: str | None) -> requests.Response:
+        return self.session.get(
+            self._url("/system/dept/list"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("查询字典数据：{dict_type}")
+    def dict_data(self, token: str | None, dict_type: str) -> requests.Response:
+        return self.session.get(
+            self._url(f"/system/dict/data/type/{dict_type}"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("查询参数配置：{config_key}")
+    def config_by_key(self, token: str | None, config_key: str) -> requests.Response:
+        return self.session.get(
+            self._url(f"/system/config/configKey/{config_key}"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("查询操作日志")
+    def list_oper_logs(self, token: str | None, **params: Any) -> requests.Response:
+        return self.session.get(
+            self._url("/monitor/operlog/list"),
+            params=params or None,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    # ---------- 角色管理 ----------
+
+    @allure.step("新增角色")
+    def create_role(self, token: str | None, payload: dict[str, Any]) -> requests.Response:
+        return self.session.post(
+            self._url("/system/role"),
+            json=payload,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("删除角色：{role_ids}")
+    def delete_role(self, token: str | None, role_ids: str) -> requests.Response:
+        return self.session.delete(
+            self._url(f"/system/role/{role_ids}"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )

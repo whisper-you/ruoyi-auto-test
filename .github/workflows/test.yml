@@ -1,0 +1,92 @@
+name: api-test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: "123456"
+          MYSQL_DATABASE: ry-vue
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h127.0.0.1 -uroot -p123456"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # ---------- 准备被测系统：拉取若依源码并构建 ----------
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: 克隆若依后端
+        run: git clone --depth 1 -b springboot3 https://github.com/yangzongzhuan/RuoYi-Vue.git /tmp/ruoyi
+
+      - name: 修改数据库密码
+        run: sed -i 's/password: password/password: 123456/' /tmp/ruoyi/ruoyi-admin/src/main/resources/application-druid.yml
+
+      - name: 导入建表 SQL
+        run: |
+          # 上游 SQL 文件名带日期（如 ry_20261117.sql），不能写死
+          for f in /tmp/ruoyi/sql/ry_*.sql; do
+            docker run --rm --network host -v "$f":/sql/schema.sql mysql:8.0 \
+              sh -c "mysql --default-character-set=utf8mb4 -h127.0.0.1 -uroot -p123456 ry-vue < /sql/schema.sql"
+          done
+          docker run --rm --network host -v /tmp/ruoyi/sql/quartz.sql:/sql/quartz.sql mysql:8.0 \
+            sh -c "mysql --default-character-set=utf8mb4 -h127.0.0.1 -uroot -p123456 ry-vue < /sql/quartz.sql"
+
+      - name: 构建并启动后端
+        run: |
+          mvn -f /tmp/ruoyi/pom.xml -q -DskipTests package
+          nohup java -jar /tmp/ruoyi/ruoyi-admin/target/ruoyi-admin.jar > /tmp/ruoyi.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -sf http://localhost:8080/captchaImage > /dev/null && echo "后端已就绪" && exit 0
+            sleep 3
+          done
+          echo "后端启动超时" && tail -100 /tmp/ruoyi.log && exit 1
+
+      # ---------- 运行测试 ----------
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: 安装测试依赖
+        run: pip install -r requirements.txt
+
+      - name: 运行接口用例
+        run: pytest -v --alluredir=allure-results --clean-alluredir
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: allure-results
+          path: allure-results
+          retention-days: 7
