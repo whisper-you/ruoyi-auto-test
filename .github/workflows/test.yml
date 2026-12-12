@@ -9,6 +9,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
 jobs:
   api:
     runs-on: ubuntu-latest
@@ -92,9 +97,43 @@ jobs:
       - name: 运行接口用例
         run: pytest -v --alluredir=allure-results --clean-alluredir
 
+      - name: 生成 Allure 报告
+        if: always()
+        run: |
+          pip install allure-commandline
+          if [ -d allure-results ] && [ -n "$(ls -A allure-results)" ]; then
+            allure generate allure-results -o allure-report --clean
+          else
+            mkdir -p allure-report
+            echo "本次运行没有产生测试结果" > allure-report/index.html
+          fi
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: allure-results
           path: allure-results
           retention-days: 7
+
+      - uses: actions/upload-pages-artifact@v5
+        if: always()
+        with:
+          path: allure-report
+
+  deploy:
+    needs: api
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: 发布到 GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
