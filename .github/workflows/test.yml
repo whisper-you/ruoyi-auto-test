@@ -50,7 +50,8 @@ jobs:
         run: git clone --depth 1 -b springboot3 https://github.com/yangzongzhuan/RuoYi-Vue.git /tmp/ruoyi
 
       - name: 修改数据库密码
-        run: sed -i 's/password: password/password: 123456/' /tmp/ruoyi/ruoyi-admin/src/main/resources/application-druid.yml
+        run: |
+          sed -i 's/password: password/password: 123456/' /tmp/ruoyi/ruoyi-admin/src/main/resources/application-druid.yml
 
       - name: 导入建表 SQL
         run: |
