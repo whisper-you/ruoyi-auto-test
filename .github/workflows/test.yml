@@ -65,9 +65,17 @@ jobs:
       - name: 构建并启动后端
         run: |
           mvn -f /tmp/ruoyi/pom.xml -q -DskipTests package
+          sudo mkdir -p /home/ruoyi/logs
+          sudo chown -R "$USER" /home/ruoyi
           nohup java -jar /tmp/ruoyi/ruoyi-admin/target/ruoyi-admin.jar > /tmp/ruoyi.log 2>&1 &
+          APP_PID=$!
           for i in $(seq 1 60); do
             curl -sf http://localhost:8080/captchaImage > /dev/null && echo "后端已就绪" && exit 0
+            if ! kill -0 "$APP_PID" 2>/dev/null; then
+              echo "后端进程已退出"
+              tail -100 /tmp/ruoyi.log
+              exit 1
+            fi
             sleep 3
           done
           echo "后端启动超时" && tail -100 /tmp/ruoyi.log && exit 1
