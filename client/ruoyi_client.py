@@ -176,9 +176,27 @@ class RuoYiClient:
             timeout=TIMEOUT,
         )
 
+    @allure.step("查询部门树")
+    def dept_tree(self, token: str | None) -> requests.Response:
+        """用户管理页的部门树接口，返回已组好层级的 TreeSelect 列表。"""
+        return self.session.get(
+            self._url("/system/user/deptTree"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
     @allure.step("新增部门")
     def create_dept(self, token: str | None, payload: dict[str, Any]) -> requests.Response:
         return self.session.post(
+            self._url("/system/dept"),
+            json=payload,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("修改部门")
+    def update_dept(self, token: str | None, payload: dict[str, Any]) -> requests.Response:
+        return self.session.put(
             self._url("/system/dept"),
             json=payload,
             headers=self.auth_headers(token),
@@ -223,6 +241,15 @@ class RuoYiClient:
     @allure.step("新增角色")
     def create_role(self, token: str | None, payload: dict[str, Any]) -> requests.Response:
         return self.session.post(
+            self._url("/system/role"),
+            json=payload,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("修改角色")
+    def update_role(self, token: str | None, payload: dict[str, Any]) -> requests.Response:
+        return self.session.put(
             self._url("/system/role"),
             json=payload,
             headers=self.auth_headers(token),

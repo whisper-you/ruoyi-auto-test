@@ -3,7 +3,7 @@
 [![api-test](https://github.com/whisper-you/ruoyi-auto-test/actions/workflows/test.yml/badge.svg)](https://github.com/whisper-you/ruoyi-auto-test/actions/workflows/test.yml)
 [![Allure 报告](https://img.shields.io/badge/Allure-在线报告-brightgreen)](https://whisper-you.github.io/ruoyi-auto-test/)
 
-基于 **RuoYi-Vue（若依）真实系统** 的接口自动化测试项目：pytest + requests + PyMySQL + Redis + Allure，共 56 条用例。
+基于 **RuoYi-Vue（若依）真实系统** 的接口自动化测试项目：pytest + requests + PyMySQL + Redis + Allure，共 68 条用例。
 
 与常见的「公开 Demo 站点」不同，被测系统是本地完整部署的若依 3.9.3（Spring Boot 3 + MySQL 8 + Redis 7），因此测试不仅能断言接口返回，还能直连数据库和缓存验证数据一致性。
 
@@ -32,6 +32,8 @@ ruoyi-auto-test/
 │   ├── test_input_validation.py # 入参校验与分页边界（11 条）
 │   ├── test_user.py            # 用户管理 CRUD + 落库断言（7 条）
 │   ├── test_user_lifecycle.py  # 账号生命周期：登录/授权/启停用/改密（6 条，1 条 xfail）
+│   ├── test_role_crud.py       # 角色增改删、菜单关联、在线权限刷新（6 条）
+│   ├── test_dept_crud.py       # 部门树、改名、重名与删除保护（6 条）
 │   ├── test_system_query.py    # 角色/部门/字典/参数（4 条）
 │   └── test_oper_log.py        # 操作日志异步落库（2 条）
 ├── scripts/
@@ -97,7 +99,7 @@ pytest -m login     # 登录认证与登录安全
 pytest -m permission # 权限边界
 pytest -m validation # 入参校验与分页边界
 pytest -m user      # 用户管理
-pytest -m system    # 角色/部门/字典/参数
+pytest -m system    # 角色/部门 CRUD、字典/参数
 pytest -m log       # 操作日志
 pytest -m api       # 全部接口用例
 ```
@@ -121,6 +123,7 @@ pytest -m api       # 全部接口用例
 - **数据权限**：现场建两个部门、一个 `dataScope=2/4/5` 的角色和越权目标账号，验证用户列表与部门列表只返回授权范围；再直接拿越权目标的 ID 调详情/修改/删除/重置密码/改状态，确认 `checkUserDataScope` 五处都拦截且库中数据不变。自定义范围需单独调 `PUT /system/role/dataScope` 才会写 `sys_role_dept`。
 - **入参与分页边界**：邮箱/长度/唯一约束/缺密码逐项验证且断言不落库；XSS 按「先清洗再校验」的真实现象断言（`<script>` 清洗后入库，`<img onerror>` 被拒）；分页覆盖 pageNum 为 0、负数和超界，以及 pageSize 为 0、负数。
 - **用户生命周期**：把「管理员改完，账号行为是否跟着变」串起来——新号能登录、授权后重新登录权限生效、撤销后 403、接口停用后登录被拒、启用后恢复、重置密码后旧口令失效。删除用户后旧 token 仍可用（F-09）用 `xfail` 记录现状，若依修复后会自动转为 XPASS。
+- **角色与部门**：角色改菜单会触发 `refreshPermissionByRoleId`，在线用户权限当场刷新（R-06 故意不重新登录）；删除保护分三种拒绝场景验证——角色已分配用户、部门有子部门、部门有用户，其中部门返回的是警告码 601 而非 500。角色删除是逻辑删除，但菜单关联会被物理清掉（F-10）。
 - **日志断言可定位**：按 `oper_id` 水位 + 本次 `userName` 匹配异步日志，历史记录不会再让用例假绿。
 - **数据零残留**：`user_factory` / `role_factory` / `dept_factory` 创建的账号、角色、部门在 teardown 中接口删除 + SQL 物理删除，关联表一并清理。
 - **三层断言**：接口契约 → 数据库 → 缓存，见 [TEST_DESIGN.md](TEST_DESIGN.md)。
