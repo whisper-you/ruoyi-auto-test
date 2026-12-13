@@ -116,6 +116,28 @@ class RuoYiClient:
             timeout=TIMEOUT,
         )
 
+    @allure.step("重置用户密码：{user_id}")
+    def reset_user_password(
+        self, token: str | None, user_id: int, password: str
+    ) -> requests.Response:
+        return self.session.put(
+            self._url("/system/user/resetPwd"),
+            json={"userId": user_id, "password": password},
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("修改用户状态：{user_id}")
+    def change_user_status(
+        self, token: str | None, user_id: int, status: str
+    ) -> requests.Response:
+        return self.session.put(
+            self._url("/system/user/changeStatus"),
+            json={"userId": user_id, "status": status},
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
     # ---------- 其它系统管理 ----------
 
     @allure.step("查询角色列表")
