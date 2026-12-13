@@ -107,7 +107,11 @@ def db() -> Iterator[MySQLClient]:
 
 
 def user_payload(**overrides: Any) -> dict[str, Any]:
-    """一份合法的用户数据；账号带随机后缀，避免和历史数据撞车。"""
+    """一份合法的用户数据；账号带随机后缀，避免和历史数据撞车。
+
+    手机号也必须随机：若依 3.9.3 的新增用户会校验手机号唯一，
+    写死号码的话一个用例里建第二个账号就会 500。
+    """
     suffix = uuid.uuid4().hex[:6]
     payload = {
         "userName": f"auto_{suffix}",
@@ -115,7 +119,7 @@ def user_payload(**overrides: Any) -> dict[str, Any]:
         "password": "Auto@123456",
         "deptId": 100,
         "email": f"{suffix}@example.com",
-        "phonenumber": "13800138000",
+        "phonenumber": f"138{uuid.uuid4().int % 10**8:08d}",
         "sex": "0",
         "status": "0",
         "roleIds": [],
@@ -159,32 +163,99 @@ def user_factory(client: RuoYiClient, token: str, db: MySQLClient):
 
 
 ROLE_MENU_USER_LIST = 100  # 菜单「用户管理」的权限标识：system:user:list
+ROLE_MENU_DEPT_LIST = 103  # 菜单「部门管理」的权限标识：system:dept:list
+ROOT_DEPT_ID = 100  # 种子数据「若依科技」，测试部门都挂在它下面
+
+
+@pytest.fixture
+def dept_factory(client: RuoYiClient, token: str, db: MySQLClient):
+    """创建部门，用例结束后接口删除 + SQL 物理删除。
+
+    部门接口有「存在下级部门 / 存在用户」的删除保护，teardown 里先清掉
+    本部门下的用户关联再删部门，避免测试数据把后续用例卡住。
+    """
+
+    created: list[int] = []
+
+    def create(parent_id: int = ROOT_DEPT_ID) -> dict[str, Any]:
+        suffix = uuid.uuid4().hex[:6]
+        payload = {
+            "parentId": parent_id,
+            "deptName": f"测试部门_{suffix}",
+            "orderNum": 99,
+            "status": "0",
+        }
+        resp = client.create_dept(token, payload)
+        assert resp.json().get("code") == 200, f"创建部门失败：{resp.text}"
+        row = db.query_one(
+            "select dept_id from sys_dept where dept_name = %s", (payload["deptName"],)
+        )
+        assert row, "接口返回成功但库里查不到部门"
+        created.append(row["dept_id"])
+        return {**payload, "deptId": row["dept_id"]}
+
+    yield create
+
+    # 先删子部门再删父部门
+    for dept_id in reversed(created):
+        try:
+            client.delete_dept(token, str(dept_id))
+        except Exception:
+            pass
+        db.execute("delete from sys_role_dept where dept_id = %s", (dept_id,))
+        for table in ("sys_user_role", "sys_user_post"):
+            db.execute(
+                f"delete t from {table} t join sys_user u on t.user_id = u.user_id "
+                "where u.dept_id = %s",
+                (dept_id,),
+            )
+        db.execute("delete from sys_user where dept_id = %s", (dept_id,))
+        db.execute("delete from sys_dept where dept_id = %s", (dept_id,))
 
 
 @pytest.fixture
 def role_factory(client: RuoYiClient, token: str, db: MySQLClient):
-    """创建指定菜单集合的角色，用例结束后接口删除 + SQL 物理删除。"""
+    """创建指定菜单集合、数据范围的角色，用例结束后接口删除 + SQL 物理删除。"""
 
     created: list[int] = []
 
-    def create(menu_ids: list[int] | None = None) -> dict[str, Any]:
+    def create(
+        menu_ids: list[int] | None = None,
+        data_scope: str = "1",
+        dept_ids: list[int] | None = None,
+    ) -> dict[str, Any]:
         suffix = uuid.uuid4().hex[:6]
         payload = {
             "roleName": f"测试角色_{suffix}",
             "roleKey": f"auto_{suffix}",
             "roleSort": 99,
             "status": "0",
+            "dataScope": data_scope,
             "menuIds": menu_ids or [],
-            "deptIds": [],
+            "deptIds": dept_ids or [],
             "remark": "pytest 自动创建",
         }
         resp = client.create_role(token, payload)
         assert resp.json().get("code") == 200, f"创建角色失败：{resp.text}"
         row = db.query_one(
-            "select role_id from sys_role where role_key = %s", (payload["roleKey"],)
+            "select role_id, data_scope from sys_role where role_key = %s",
+            (payload["roleKey"],),
         )
         assert row, "接口返回成功但库里查不到角色"
+        assert row["data_scope"] == data_scope, "角色数据范围没有按请求落库"
         created.append(row["role_id"])
+        # POST /system/role 只落角色本身和菜单，自定义数据权限的部门
+        # 要走单独的 /system/role/dataScope 接口才会写进 sys_role_dept
+        if data_scope == "2":
+            resp = client.update_role_data_scope(
+                token,
+                {"roleId": row["role_id"], "dataScope": data_scope, "deptIds": dept_ids or []},
+            )
+            assert resp.json().get("code") == 200, f"保存数据权限失败：{resp.text}"
+            saved = db.query_all(
+                "select dept_id from sys_role_dept where role_id = %s", (row["role_id"],)
+            )
+            assert {item["dept_id"] for item in saved} == set(dept_ids or [])
         return {**payload, "roleId": row["role_id"]}
 
     yield create
@@ -194,7 +265,7 @@ def role_factory(client: RuoYiClient, token: str, db: MySQLClient):
             client.delete_role(token, str(role_id))
         except Exception:
             pass
-        for table in ("sys_role_menu", "sys_user_role"):
+        for table in ("sys_role_menu", "sys_role_dept", "sys_user_role"):
             db.execute(f"delete from {table} where role_id = %s", (role_id,))
         db.execute("delete from sys_role where role_id = %s", (role_id,))
 

@@ -135,6 +135,23 @@ class RuoYiClient:
             timeout=TIMEOUT,
         )
 
+    @allure.step("新增部门")
+    def create_dept(self, token: str | None, payload: dict[str, Any]) -> requests.Response:
+        return self.session.post(
+            self._url("/system/dept"),
+            json=payload,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("删除部门：{dept_id}")
+    def delete_dept(self, token: str | None, dept_id: str) -> requests.Response:
+        return self.session.delete(
+            self._url(f"/system/dept/{dept_id}"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
     @allure.step("查询字典数据：{dict_type}")
     def dict_data(self, token: str | None, dict_type: str) -> requests.Response:
         return self.session.get(
@@ -166,6 +183,17 @@ class RuoYiClient:
     def create_role(self, token: str | None, payload: dict[str, Any]) -> requests.Response:
         return self.session.post(
             self._url("/system/role"),
+            json=payload,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("修改角色数据权限")
+    def update_role_data_scope(
+        self, token: str | None, payload: dict[str, Any]
+    ) -> requests.Response:
+        return self.session.put(
+            self._url("/system/role/dataScope"),
             json=payload,
             headers=self.auth_headers(token),
             timeout=TIMEOUT,
