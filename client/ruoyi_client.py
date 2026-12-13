@@ -138,6 +138,25 @@ class RuoYiClient:
             timeout=TIMEOUT,
         )
 
+    @allure.step("分配用户角色：{user_id}")
+    def auth_user_roles(
+        self, token: str | None, user_id: int, role_ids: list[int]
+    ) -> requests.Response:
+        """PUT /system/user/authRole 收的是查询参数，roleIds 是数组。
+
+        传空列表表示清空该用户的全部角色；requests 对空列表不会带 roleIds，
+        后端按 null 处理，同样走「先删后不加」的分支。
+        """
+        params: list[tuple[str, Any]] = [("userId", user_id)]
+        params.extend(("roleIds", role_id) for role_id in role_ids)
+        return self.session.put(
+            self._url("/system/user/authRole"),
+            params=params,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+
     # ---------- 其它系统管理 ----------
 
     @allure.step("查询角色列表")

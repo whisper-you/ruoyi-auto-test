@@ -3,7 +3,7 @@
 [![api-test](https://github.com/whisper-you/ruoyi-auto-test/actions/workflows/test.yml/badge.svg)](https://github.com/whisper-you/ruoyi-auto-test/actions/workflows/test.yml)
 [![Allure 报告](https://img.shields.io/badge/Allure-在线报告-brightgreen)](https://whisper-you.github.io/ruoyi-auto-test/)
 
-基于 **RuoYi-Vue（若依）真实系统** 的接口自动化测试项目：pytest + requests + PyMySQL + Redis + Allure，共 50 条用例。
+基于 **RuoYi-Vue（若依）真实系统** 的接口自动化测试项目：pytest + requests + PyMySQL + Redis + Allure，共 56 条用例。
 
 与常见的「公开 Demo 站点」不同，被测系统是本地完整部署的若依 3.9.3（Spring Boot 3 + MySQL 8 + Redis 7），因此测试不仅能断言接口返回，还能直连数据库和缓存验证数据一致性。
 
@@ -31,6 +31,7 @@ ruoyi-auto-test/
 │   ├── test_data_scope_write.py # 跨部门写操作越权（5 条）
 │   ├── test_input_validation.py # 入参校验与分页边界（11 条）
 │   ├── test_user.py            # 用户管理 CRUD + 落库断言（7 条）
+│   ├── test_user_lifecycle.py  # 账号生命周期：登录/授权/启停用/改密（6 条，1 条 xfail）
 │   ├── test_system_query.py    # 角色/部门/字典/参数（4 条）
 │   └── test_oper_log.py        # 操作日志异步落库（2 条）
 ├── scripts/
@@ -91,7 +92,7 @@ allure serve allure-results
 ## 按分类运行
 
 ```bash
-pytest -m smoke     # 3 条核心冒烟
+pytest -m smoke     # 4 条核心冒烟
 pytest -m login     # 登录认证与登录安全
 pytest -m permission # 权限边界
 pytest -m validation # 入参校验与分页边界
@@ -119,6 +120,7 @@ pytest -m api       # 全部接口用例
 - **权限边界**：不复用种子里的「普通角色」（默认有 85 个菜单权限），现场创建 `menuIds=[]` 和只挂 `system:user:list` 两种角色，分别验证 403 和「能查不能改」，且数据不落库。
 - **数据权限**：现场建两个部门、一个 `dataScope=2/4/5` 的角色和越权目标账号，验证用户列表与部门列表只返回授权范围；再直接拿越权目标的 ID 调详情/修改/删除/重置密码/改状态，确认 `checkUserDataScope` 五处都拦截且库中数据不变。自定义范围需单独调 `PUT /system/role/dataScope` 才会写 `sys_role_dept`。
 - **入参与分页边界**：邮箱/长度/唯一约束/缺密码逐项验证且断言不落库；XSS 按「先清洗再校验」的真实现象断言（`<script>` 清洗后入库，`<img onerror>` 被拒）；分页覆盖 pageNum 为 0、负数和超界，以及 pageSize 为 0、负数。
+- **用户生命周期**：把「管理员改完，账号行为是否跟着变」串起来——新号能登录、授权后重新登录权限生效、撤销后 403、接口停用后登录被拒、启用后恢复、重置密码后旧口令失效。删除用户后旧 token 仍可用（F-09）用 `xfail` 记录现状，若依修复后会自动转为 XPASS。
 - **日志断言可定位**：按 `oper_id` 水位 + 本次 `userName` 匹配异步日志，历史记录不会再让用例假绿。
 - **数据零残留**：`user_factory` / `role_factory` / `dept_factory` 创建的账号、角色、部门在 teardown 中接口删除 + SQL 物理删除，关联表一并清理。
 - **三层断言**：接口契约 → 数据库 → 缓存，见 [TEST_DESIGN.md](TEST_DESIGN.md)。

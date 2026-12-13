@@ -131,7 +131,7 @@ def user_payload(**overrides: Any) -> dict[str, Any]:
 
 
 @pytest.fixture
-def user_factory(client: RuoYiClient, token: str, db: MySQLClient):
+def user_factory(client: RuoYiClient, token: str, db: MySQLClient, redis_client: redis.Redis):
     """通过接口创建用户，用例结束后物理删除，接口和数据库两边都不留垃圾。"""
     created: list[tuple[int, str]] = []
 
@@ -150,6 +150,8 @@ def user_factory(client: RuoYiClient, token: str, db: MySQLClient):
     yield create
 
     for user_id, user_name in created:
+        # 生命周期用例会故意用错密码登录，计数键也要跟着清掉
+        redis_client.delete(f"pwd_err_cnt:{user_name}")
         try:
             client.delete_user(token, str(user_id))
         except Exception:
