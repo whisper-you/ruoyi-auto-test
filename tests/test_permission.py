@@ -47,3 +47,28 @@ def test_restricted_user_cannot_create_user(client, restricted_token, db):
 
     row = db.query_one("select count(*) as c from sys_user where user_name = %s", (user_name,))
     assert row["c"] == 0
+
+
+@allure.title("只挂查看权限的角色能查询用户列表")
+def test_list_only_role_can_list_users(client, list_only_token):
+    resp = client.list_users(list_only_token)
+    body = resp.json()
+    assert body["code"] == 200
+    assert "admin" in [row["userName"] for row in body["rows"]]
+
+    info = client.get_info(list_only_token).json()
+    assert info["permissions"] == ["system:user:list"]
+
+
+@allure.title("只挂查看权限的角色新增用户被 403，且不落库")
+def test_list_only_role_cannot_create_user(client, list_only_token, db):
+    user_name = f"auto_denied_{uuid.uuid4().hex[:6]}"
+    body = client.create_user(
+        list_only_token,
+        {"userName": user_name, "nickName": "越权新增", "password": "Auto@123456"},
+    ).json()
+    assert body["code"] == 403
+    assert "没有权限" in body["msg"]
+
+    row = db.query_one("select count(*) as c from sys_user where user_name = %s", (user_name,))
+    assert row["c"] == 0

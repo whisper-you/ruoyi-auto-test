@@ -158,37 +158,55 @@ def user_factory(client: RuoYiClient, token: str, db: MySQLClient):
             pass
 
 
+ROLE_MENU_USER_LIST = 100  # 菜单「用户管理」的权限标识：system:user:list
+
+
 @pytest.fixture
-def restricted_role(client: RuoYiClient, token: str, db: MySQLClient):
-    """创建一个没有任何菜单权限的角色，用来验证 403 边界。
+def role_factory(client: RuoYiClient, token: str, db: MySQLClient):
+    """创建指定菜单集合的角色，用例结束后接口删除 + SQL 物理删除。"""
+
+    created: list[int] = []
+
+    def create(menu_ids: list[int] | None = None) -> dict[str, Any]:
+        suffix = uuid.uuid4().hex[:6]
+        payload = {
+            "roleName": f"测试角色_{suffix}",
+            "roleKey": f"auto_{suffix}",
+            "roleSort": 99,
+            "status": "0",
+            "menuIds": menu_ids or [],
+            "deptIds": [],
+            "remark": "pytest 自动创建",
+        }
+        resp = client.create_role(token, payload)
+        assert resp.json().get("code") == 200, f"创建角色失败：{resp.text}"
+        row = db.query_one(
+            "select role_id from sys_role where role_key = %s", (payload["roleKey"],)
+        )
+        assert row, "接口返回成功但库里查不到角色"
+        created.append(row["role_id"])
+        return {**payload, "roleId": row["role_id"]}
+
+    yield create
+
+    for role_id in created:
+        try:
+            client.delete_role(token, str(role_id))
+        except Exception:
+            pass
+        for table in ("sys_role_menu", "sys_user_role"):
+            db.execute(f"delete from {table} where role_id = %s", (role_id,))
+        db.execute("delete from sys_role where role_id = %s", (role_id,))
+
+
+@pytest.fixture
+def restricted_role(role_factory):
+    """没有任何菜单权限的角色。
 
     不用种子里的「普通角色」：默认数据给它配了 85 个菜单（含增删改），
     用它测不出真正的无权限行为。
     """
-    suffix = uuid.uuid4().hex[:6]
-    payload = {
-        "roleName": f"无权限_{suffix}",
-        "roleKey": f"auto_{suffix}",
-        "roleSort": 99,
-        "status": "0",
-        "menuIds": [],
-        "deptIds": [],
-        "remark": "pytest 自动创建",
-    }
-    resp = client.create_role(token, payload)
-    assert resp.json().get("code") == 200, f"创建角色失败：{resp.text}"
-    row = db.query_one("select role_id from sys_role where role_key = %s", (payload["roleKey"],))
-    assert row, "接口返回成功但库里查不到角色"
-
-    yield {**payload, "roleId": row["role_id"]}
-
-    try:
-        client.delete_role(token, str(row["role_id"]))
-    except Exception:
-        pass
-    for table in ("sys_role_menu", "sys_user_role"):
-        db.execute(f"delete from {table} where role_id = %s", (row["role_id"],))
-    db.execute("delete from sys_role where role_id = %s", (row["role_id"],))
+    return role_factory()
 
 
 @pytest.fixture
@@ -197,12 +215,32 @@ def restricted_user(user_factory, restricted_role):
     return user_factory(roleIds=[restricted_role["roleId"]])
 
 
-@pytest.fixture
-def restricted_token(client: RuoYiClient, restricted_user):
-    resp = client.login(restricted_user["userName"], restricted_user["password"])
+def _login_as(client: RuoYiClient, user: dict[str, Any]) -> str:
+    resp = client.login(user["userName"], user["password"])
     body = resp.json()
     assert body.get("code") == 200 and body.get("token"), f"受限用户登录失败：{resp.text}"
     return body["token"]
+
+
+@pytest.fixture
+def restricted_token(client, restricted_user):
+    return _login_as(client, restricted_user)
+
+
+@pytest.fixture
+def list_only_role(role_factory):
+    """只挂「用户管理」查看权限的角色，用于按钮级权限边界。"""
+    return role_factory(menu_ids=[ROLE_MENU_USER_LIST])
+
+
+@pytest.fixture
+def list_only_user(user_factory, list_only_role):
+    return user_factory(roleIds=[list_only_role["roleId"]])
+
+
+@pytest.fixture
+def list_only_token(client, list_only_user):
+    return _login_as(client, list_only_user)
 
 
 @pytest.fixture

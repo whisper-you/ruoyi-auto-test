@@ -65,6 +65,12 @@ class RuoYiClient:
             self._url("/getInfo"), headers=self.auth_headers(token), timeout=TIMEOUT
         )
 
+    @allure.step("退出登录")
+    def logout(self, token: str | None = None) -> requests.Response:
+        return self.session.post(
+            self._url("/logout"), headers=self.auth_headers(token), timeout=TIMEOUT
+        )
+
     # ---------- 用户管理 ----------
 
     @allure.step("查询用户列表")

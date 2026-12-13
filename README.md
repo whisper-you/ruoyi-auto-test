@@ -3,7 +3,7 @@
 [![api-test](https://github.com/whisper-you/ruoyi-auto-test/actions/workflows/test.yml/badge.svg)](https://github.com/whisper-you/ruoyi-auto-test/actions/workflows/test.yml)
 [![Allure 报告](https://img.shields.io/badge/Allure-在线报告-brightgreen)](https://whisper-you.github.io/ruoyi-auto-test/)
 
-基于 **RuoYi-Vue（若依）真实系统** 的接口自动化测试项目：pytest + requests + PyMySQL + Redis + Allure。
+基于 **RuoYi-Vue（若依）真实系统** 的接口自动化测试项目：pytest + requests + PyMySQL + Redis + Allure，共 30 条用例。
 
 与常见的「公开 Demo 站点」不同，被测系统是本地完整部署的若依 3.9.3（Spring Boot 3 + MySQL 8 + Redis 7），因此测试不仅能断言接口返回，还能直连数据库和缓存验证数据一致性。
 
@@ -25,11 +25,14 @@ ruoyi-auto-test/
 ├── db/mysql_client.py          # MySQL 直连（DictCursor）
 ├── conftest.py                 # 客户端 / token / 数据库 / 用户与角色工厂 fixture
 ├── tests/
-│   ├── test_login.py           # 登录认证 + 锁定/验证码（8 条）
-│   ├── test_permission.py      # 无权限角色 403 边界（3 条）
+│   ├── test_login.py           # 登录认证 + 锁定/账号状态/token（12 条）
+│   ├── test_permission.py      # 403 与按钮级权限边界（5 条）
 │   ├── test_user.py            # 用户管理 CRUD + 落库断言（7 条）
 │   ├── test_system_query.py    # 角色/部门/字典/参数（4 条）
 │   └── test_oper_log.py        # 操作日志异步落库（2 条）
+├── scripts/
+│   ├── start-env.ps1           # 一键起环境：容器 + 后端（可选前端）
+│   └── stop-env.ps1            # 停后端/前端（可选停容器）
 ├── TEST_DESIGN.md              # 测试设计：范围、风险优先级、用例清单
 ├── pytest.ini                  # 标记定义
 └── .github/workflows/test.yml  # CI：起 MySQL/Redis + 构建若依 + 跑用例
@@ -39,6 +42,33 @@ ruoyi-auto-test/
 
 1. Docker Desktop 已启动，MySQL（3306，root/123456，库 `ry-vue`）与 Redis（6379）容器在运行。
 2. 若依后端已启动：http://localhost:8080 可访问 `/captchaImage`。
+
+## 本地环境脚本
+
+容器只创建一次（一次性命令，之后不用重复）：
+
+```powershell
+docker run -d --name ruoyi-mysql -p 3306:3306 -e MYSQL_ROOT_PASSWORD=123456 -e MYSQL_DATABASE=ry-vue -v ruoyi-mysql-data:/var/lib/mysql mysql:8.0
+docker run -d --name ruoyi-redis -p 6379:6379 redis:7
+```
+
+日常启动和关闭：
+
+```powershell
+# 起容器 + 后端 jar（不重新构建）
+.\scripts\start-env.ps1
+
+# 同时起前端 Vite（端口 80）
+.\scripts\start-env.ps1 -WithFrontend
+
+# 只停后端和前端
+.\scripts\stop-env.ps1
+
+# 连容器一起停
+.\scripts\stop-env.ps1 -WithDocker
+```
+
+脚本是幂等的：已在运行的服务会跳过，重复执行不会起第二份。首次使用前需要确认若依源码位于 `自动化测试\ruoyi\`，且后端已 `mvn package` 出 `ruoyi-admin\target\ruoyi-admin.jar`。
 
 ## 快速开始
 
@@ -81,7 +111,8 @@ pytest -m api       # 全部接口用例
 ## 设计要点
 
 - **验证码自动化**：若依把验证码算术答案写进 Redis 的 `captcha_codes:<uuid>`，客户端读取后直接提交，测试不需要 OCR；同时验证验证码一次性使用。
-- **防账号锁定**：负向登录用例全部使用一次性账号，跑完清理 `pwd_err_cnt:<user>`；会话开始时清零 `pwd_err_cnt:admin` 只作兜底。
-- **权限边界**：不复用种子里的「普通角色」（默认有 85 个菜单权限），而是现场创建 `menuIds=[]` 的角色，验证 403 且数据不落库。
-- **数据零残留**：`user_factory` / `restricted_role` 创建的账号和角色在 teardown 中接口删除 + SQL 物理删除，关联表一并清理。
+- **防账号锁定**：负向登录用例全部使用一次性账号，跑完清理 `pwd_err_cnt:<user>`；会话开始时清零 `pwd_err_cnt:admin` 只作兜底。同时覆盖禁用/删除账号、登出后 token 失效和伪造 token。
+- **权限边界**：不复用种子里的「普通角色」（默认有 85 个菜单权限），现场创建 `menuIds=[]` 和只挂 `system:user:list` 两种角色，分别验证 403 和「能查不能改」，且数据不落库。
+- **日志断言可定位**：按 `oper_id` 水位 + 本次 `userName` 匹配异步日志，历史记录不会再让用例假绿。
+- **数据零残留**：`user_factory` / `role_factory` 创建的账号和角色在 teardown 中接口删除 + SQL 物理删除，关联表一并清理。
 - **三层断言**：接口契约 → 数据库 → 缓存，见 [TEST_DESIGN.md](TEST_DESIGN.md)。

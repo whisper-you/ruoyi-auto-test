@@ -1,4 +1,6 @@
 """登录认证：换取 token、权限信息、未授权拦截。"""
+import uuid
+
 import allure
 import pytest
 
@@ -111,3 +113,50 @@ def test_captcha_cannot_be_reused(client, lockout_user):
     body = second.json()
     assert body["code"] == 500
     assert "验证码" in body["msg"]
+
+
+@allure.story("登录安全")
+@allure.title("禁用账号登录被拒绝")
+def test_disabled_user_cannot_login(client, db, lockout_user):
+    db.execute("update sys_user set status = '1' where user_id = %s", (lockout_user["userId"],))
+
+    body = client.login(lockout_user["userName"], lockout_user["password"]).json()
+    assert body["code"] == 500
+    # 3.9.3 的文案是「用户已封禁」，与文档里的「停用」不同
+    assert "封禁" in body["msg"]
+
+
+@allure.story("登录安全")
+@allure.title("已删除账号登录被拒，且与不存在账号返回同一提示")
+def test_deleted_user_cannot_login(client, token, lockout_user):
+    resp = client.delete_user(token, str(lockout_user["userId"]))
+    assert resp.json()["code"] == 200
+
+    deleted = client.login(lockout_user["userName"], lockout_user["password"]).json()
+    missing = client.login(f"no_such_{uuid.uuid4().hex[:6]}", "Auto@123456").json()
+    assert deleted["code"] == 500
+    assert deleted["msg"] == "用户不存在/密码错误"
+    # 不暴露账号是否存在或已删除，防账号枚举
+    assert missing["msg"] == deleted["msg"]
+
+
+@allure.story("登录安全")
+@allure.title("登出后旧 token 立即失效")
+def test_token_invalid_after_logout(client, lockout_user):
+    login_body = client.login(lockout_user["userName"], lockout_user["password"]).json()
+    assert login_body["code"] == 200 and login_body["token"]
+    token = login_body["token"]
+
+    assert client.logout(token).json()["code"] == 200
+
+    body = client.get_info(token).json()
+    assert body["code"] == 401
+    assert "认证失败" in body["msg"]
+
+
+@allure.story("登录安全")
+@allure.title("伪造 token 被 401 拒绝")
+def test_forged_token_rejected(client):
+    body = client.get_info("forged.token.value").json()
+    assert body["code"] == 401
+    assert "认证失败" in body["msg"]
