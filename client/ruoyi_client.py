@@ -236,6 +236,44 @@ class RuoYiClient:
             timeout=TIMEOUT,
         )
 
+    # ---------- 导入导出 ----------
+
+    @allure.step("导出用户")
+    def export_users(self, token: str | None, **params: Any) -> requests.Response:
+        """成功时返回 xlsx 二进制；失败时返回 JSON，调用方按 content_type 区分。"""
+        return self.session.post(
+            self._url("/system/user/export"),
+            params=params or None,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("下载导入模板")
+    def user_import_template(self, token: str | None) -> requests.Response:
+        return self.session.post(
+            self._url("/system/user/importTemplate"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("导入用户")
+    def import_users(
+        self, token: str | None, content: bytes, *, update_support: bool = False
+    ) -> requests.Response:
+        return self.session.post(
+            self._url("/system/user/importData"),
+            headers=self.auth_headers(token),
+            files={
+                "file": (
+                    "users.xlsx",
+                    content,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+            },
+            data={"updateSupport": "true" if update_support else "false"},
+            timeout=TIMEOUT,
+        )
+
     # ---------- 角色管理 ----------
 
     @allure.step("新增角色")
