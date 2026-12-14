@@ -100,8 +100,31 @@ jobs:
       - name: 安装测试依赖
         run: pip install -r requirements.txt
 
+      # 历史数据跨运行传递：本次从缓存恢复上一次的 history，跑完由 actions/cache
+      # 的 post 步骤把新生成的 history 存成新缓存，restore-keys 取最近一份
+      - name: 恢复 Allure 历史
+        uses: actions/cache@v6
+        with:
+          path: allure-report/history
+          key: allure-history-${{ github.run_id }}
+          restore-keys: |
+            allure-history-
+
       - name: 运行接口用例
         run: pytest -v --alluredir=allure-results --clean-alluredir
+
+      # pytest 的 --clean-alluredir 会清空 allure-results，所以在生成报告前
+      # 再把恢复出来的 history 放回去；没有历史时就是第一次基线运行
+      - name: 回填 Allure 历史
+        if: always()
+        run: |
+          if [ -d allure-report/history ]; then
+            mkdir -p allure-results/history
+            cp -r allure-report/history/. allure-results/history/
+            echo "已回填 $(ls -1 allure-results/history | wc -l) 个历史文件"
+          else
+            echo "没有历史数据，本次报告作为基线"
+          fi
 
       - name: 生成 Allure 报告
         if: always()
