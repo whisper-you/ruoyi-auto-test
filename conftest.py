@@ -144,6 +144,19 @@ def post_payload(**overrides: Any) -> dict[str, Any]:
     return payload
 
 
+def notice_payload(**overrides: Any) -> dict[str, Any]:
+    """一份合法的通知公告；标题带随机后缀，列表查询不会串到种子数据。"""
+    suffix = uuid.uuid4().hex[:6]
+    payload = {
+        "noticeTitle": f"自动化公告_{suffix}",
+        "noticeType": "1",
+        "noticeContent": f"<p>pytest 自动创建 {suffix}</p>",
+        "status": "0",
+    }
+    payload.update(overrides)
+    return payload
+
+
 def _drop_login_tokens(redis_client: redis.Redis, user_name: str) -> None:
     """删掉该用户名残留的 login_tokens:<uuid>。
 
@@ -186,6 +199,7 @@ def user_factory(client: RuoYiClient, token: str, db: MySQLClient, redis_client:
         try:
             db.execute("delete from sys_user_role where user_id = %s", (user_id,))
             db.execute("delete from sys_user_post where user_id = %s", (user_id,))
+            db.execute("delete from sys_notice_read where user_id = %s", (user_id,))
             db.execute("delete from sys_user where user_id = %s", (user_id,))
         except Exception:
             pass
@@ -218,6 +232,38 @@ def post_factory(client: RuoYiClient, token: str, db: MySQLClient):
         try:
             db.execute("delete from sys_user_post where post_id = %s", (post_id,))
             db.execute("delete from sys_post where post_id = %s", (post_id,))
+        except Exception:
+            pass
+
+
+@pytest.fixture
+def notice_factory(client: RuoYiClient, token: str, db: MySQLClient):
+    """创建通知公告，用例结束后清已读记录再物理删除公告。"""
+    created: list[int] = []
+
+    def create(**overrides: Any) -> dict[str, Any]:
+        payload = notice_payload(**overrides)
+        resp = client.create_notice(token, payload)
+        body = resp.json()
+        assert body.get("code") == 200, f"创建公告失败：{resp.text}"
+        row = db.query_one(
+            "select notice_id from sys_notice where notice_title = %s",
+            (payload["noticeTitle"],),
+        )
+        assert row, "接口返回成功但库里查不到公告"
+        created.append(row["notice_id"])
+        return {**payload, "noticeId": row["notice_id"]}
+
+    yield create
+
+    for notice_id in created:
+        try:
+            client.delete_notices(token, str(notice_id))
+        except Exception:
+            pass
+        try:
+            db.execute("delete from sys_notice_read where notice_id = %s", (notice_id,))
+            db.execute("delete from sys_notice where notice_id = %s", (notice_id,))
         except Exception:
             pass
 

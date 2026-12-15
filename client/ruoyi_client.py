@@ -732,3 +732,88 @@ class RuoYiClient:
             timeout=TIMEOUT,
         )
 
+    # ---------- 通知公告 ----------
+
+    @allure.step("查询通知公告列表")
+    def list_notices(self, token: str | None, **params: Any) -> requests.Response:
+        return self.session.get(
+            self._url("/system/notice/list"),
+            params=params or None,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("查询通知公告详情：{notice_id}")
+    def get_notice(self, token: str | None, notice_id: int) -> requests.Response:
+        return self.session.get(
+            self._url(f"/system/notice/{notice_id}"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("新增通知公告")
+    def create_notice(
+        self, token: str | None, payload: dict[str, Any]
+    ) -> requests.Response:
+        return self.session.post(
+            self._url("/system/notice"),
+            json=payload,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("修改通知公告")
+    def update_notice(
+        self, token: str | None, payload: dict[str, Any]
+    ) -> requests.Response:
+        return self.session.put(
+            self._url("/system/notice"),
+            json=payload,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("删除通知公告：{notice_ids}")
+    def delete_notices(self, token: str | None, notice_ids: str) -> requests.Response:
+        """物理删除，同时清掉 sys_notice_read 里的已读记录。"""
+        return self.session.delete(
+            self._url(f"/system/notice/{notice_ids}"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("首页顶部公告（带已读标记）")
+    def notice_list_top(self, token: str | None) -> requests.Response:
+        return self.session.get(
+            self._url("/system/notice/listTop"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("标记公告已读：{notice_id}")
+    def mark_notice_read(self, token: str | None, notice_id: int) -> requests.Response:
+        return self.session.post(
+            self._url("/system/notice/markRead"),
+            params={"noticeId": notice_id},
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("批量标记公告已读：{ids}")
+    def mark_notices_read_all(self, token: str | None, ids: str) -> requests.Response:
+        return self.session.post(
+            self._url("/system/notice/markReadAll"),
+            params={"ids": ids},
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("查询公告已读用户")
+    def notice_read_users(self, token: str | None, **params: Any) -> requests.Response:
+        return self.session.get(
+            self._url("/system/notice/readUsers/list"),
+            params=params or None,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
