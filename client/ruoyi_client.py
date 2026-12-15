@@ -305,6 +305,111 @@ class RuoYiClient:
             timeout=TIMEOUT,
         )
 
+    # ---------- 字典与参数 ----------
+
+    @allure.step("查询字典类型列表")
+    def list_dict_types(self, token: str | None, **params: Any) -> requests.Response:
+        return self.session.get(
+            self._url("/system/dict/type/list"),
+            params=params or None,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("新增字典类型")
+    def create_dict_type(self, token: str | None, payload: dict[str, Any]) -> requests.Response:
+        return self.session.post(
+            self._url("/system/dict/type"),
+            json=payload,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("修改字典类型")
+    def update_dict_type(self, token: str | None, payload: dict[str, Any]) -> requests.Response:
+        return self.session.put(
+            self._url("/system/dict/type"),
+            json=payload,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("删除字典类型：{dict_ids}")
+    def delete_dict_types(self, token: str | None, dict_ids: str) -> requests.Response:
+        return self.session.delete(
+            self._url(f"/system/dict/type/{dict_ids}"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("刷新字典缓存")
+    def refresh_dict_cache(self, token: str | None) -> requests.Response:
+        return self.session.delete(
+            self._url("/system/dict/type/refreshCache"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("新增字典数据")
+    def create_dict_data(self, token: str | None, payload: dict[str, Any]) -> requests.Response:
+        return self.session.post(
+            self._url("/system/dict/data"),
+            json=payload,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("修改字典数据")
+    def update_dict_data(self, token: str | None, payload: dict[str, Any]) -> requests.Response:
+        return self.session.put(
+            self._url("/system/dict/data"),
+            json=payload,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("删除字典数据：{dict_codes}")
+    def delete_dict_data(self, token: str | None, dict_codes: str) -> requests.Response:
+        return self.session.delete(
+            self._url(f"/system/dict/data/{dict_codes}"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("新增参数")
+    def create_config(self, token: str | None, payload: dict[str, Any]) -> requests.Response:
+        return self.session.post(
+            self._url("/system/config"),
+            json=payload,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("修改参数")
+    def update_config(self, token: str | None, payload: dict[str, Any]) -> requests.Response:
+        return self.session.put(
+            self._url("/system/config"),
+            json=payload,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("删除参数：{config_ids}")
+    def delete_configs(self, token: str | None, config_ids: str) -> requests.Response:
+        return self.session.delete(
+            self._url(f"/system/config/{config_ids}"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("刷新参数缓存")
+    def refresh_config_cache(self, token: str | None) -> requests.Response:
+        return self.session.delete(
+            self._url("/system/config/refreshCache"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
     @allure.step("查询操作日志")
     def list_oper_logs(self, token: str | None, **params: Any) -> requests.Response:
         return self.session.get(

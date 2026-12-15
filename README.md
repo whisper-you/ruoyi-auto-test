@@ -3,7 +3,7 @@
 [![api-test](https://github.com/whisper-you/ruoyi-auto-test/actions/workflows/test.yml/badge.svg)](https://github.com/whisper-you/ruoyi-auto-test/actions/workflows/test.yml)
 [![Allure 报告](https://img.shields.io/badge/Allure-在线报告-brightgreen)](https://whisper-you.github.io/ruoyi-auto-test/)
 
-基于 **RuoYi-Vue（若依）真实系统** 的接口自动化测试项目：pytest + requests + PyMySQL + Redis + Allure，共 82 条用例。
+基于 **RuoYi-Vue（若依）真实系统** 的接口自动化测试项目：pytest + requests + PyMySQL + Redis + Allure，共 91 条用例。
 
 与常见的「公开 Demo 站点」不同，被测系统是本地完整部署的若依 3.9.3（Spring Boot 3 + MySQL 8 + Redis 7），因此测试不仅能断言接口返回，还能直连数据库和缓存验证数据一致性。
 
@@ -37,6 +37,7 @@ ruoyi-auto-test/
 │   ├── test_dept_crud.py       # 部门树、改名、重名与删除保护（6 条）
 │   ├── test_menu_crud.py       # 菜单层级、重名/环路、删除保护、角色菜单树、排序（8 条）
 │   ├── test_import_export.py   # 导入模板、导入新增/重复/覆盖、导出内容（6 条）
+│   ├── test_dict_config.py     # 字典/参数写操作与 Redis 缓存刷新（9 条）
 │   ├── test_system_query.py    # 角色/部门/字典/参数（4 条）
 │   └── test_oper_log.py        # 操作日志异步落库（2 条）
 ├── scripts/
@@ -127,6 +128,7 @@ pytest -m api       # 全部接口用例
 - **入参与分页边界**：邮箱/长度/唯一约束/缺密码逐项验证且断言不落库；XSS 按「先清洗再校验」的真实现象断言（`<script>` 清洗后入库，`<img onerror>` 被拒）；分页覆盖 pageNum 为 0、负数和超界，以及 pageSize 为 0、负数。
 - **用户生命周期**：把「管理员改完，账号行为是否跟着变」串起来——新号能登录、授权后重新登录权限生效、撤销后 403、接口停用后登录被拒、启用后恢复、重置密码后旧口令失效。删除用户后旧 token 仍可用（F-09）用 `xfail` 记录现状，若依修复后会自动转为 XPASS。
 - **角色与部门**：角色改菜单会触发 `refreshPermissionByRoleId`，在线用户权限当场刷新（R-06 故意不重新登录）；删除保护分三种拒绝场景验证——角色已分配用户、部门有子部门、部门有用户，其中部门返回的是警告码 601 而非 500。角色删除是逻辑删除，但菜单关联会被物理清掉（F-10）。
+- **字典与参数**：不只读值，而是写完之后看 Redis——字典数据增删改会重写 `sys_dict:<type>`，停用的数据同步从缓存和 `/data/type` 消失；参数新增/改值立即写 `sys_config:<key>`；内置参数（`config_type='Y'`）删不掉；`refreshCache` 先污染缓存再刷新，确认是从库重载。字典类型下有数据时删除被拦（「已分配,不能删除」）。
 - **菜单管理**：补上权限来源本身——新增目录与子菜单后用 `treeselect` 验层级，同上级重名被拒而不同上级可同名，上级选自己或子菜单被环路校验拦下；删除保护分「有子菜单」和「已分配角色」两种，都返回 601 而非 500。角色绑定一侧用 `roleMenuTreeselect` 验证 `checkedKeys` 与 `sys_role_menu` 一致。
 - **导入导出**：不手写 Excel，先下载 `/importTemplate` 官方模板、按表头名填一行再上传；导入后的账号用 `sys_config` 里的初始密码真实登录一次，重复账号在未勾选覆盖时整批失败，勾选后昵称被覆盖。导出按用户名过滤后解析 xlsx，断言数据与库中一致；另用只读角色验证导出按钮权限返回 403。
 - **报告趋势**：CI 用 `actions/cache` 在运行之间传递 `allure-report/history`，生成报告前回填到 `allure-results/history`，Pages 上就能看到通过率趋势和历史对比；首次运行没有历史时自动按基线处理，不会报错。
