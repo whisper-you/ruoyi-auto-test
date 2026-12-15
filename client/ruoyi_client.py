@@ -994,3 +994,110 @@ class RuoYiClient:
             headers=self.auth_headers(token),
             timeout=TIMEOUT,
         )
+
+    # ---------- 代码生成 ----------
+
+    @allure.step("查询代码生成列表")
+    def list_gen_tables(
+        self, token: str | None, **params: Any
+    ) -> requests.Response:
+        return self.session.get(
+            self._url("/tool/gen/list"),
+            params=params or None,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("查询代码生成详情：{table_id}")
+    def get_gen_table(
+        self, token: str | None, table_id: int
+    ) -> requests.Response:
+        return self.session.get(
+            self._url(f"/tool/gen/{table_id}"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("查询数据库表")
+    def gen_db_tables(
+        self, token: str | None, **params: Any
+    ) -> requests.Response:
+        return self.session.get(
+            self._url("/tool/gen/db/list"),
+            params=params or None,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("查询代码生成字段：{table_id}")
+    def gen_table_columns(
+        self, token: str | None, table_id: int
+    ) -> requests.Response:
+        return self.session.get(
+            self._url(f"/tool/gen/column/{table_id}"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("导入表：{tables}")
+    def import_gen_tables(
+        self, token: str | None, tables: str, tpl_web_type: str = "element-plus"
+    ) -> requests.Response:
+        return self.session.post(
+            self._url("/tool/gen/importTable"),
+            data={"tables": tables, "tplWebType": tpl_web_type},
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("修改代码生成配置")
+    def update_gen_table(
+        self, token: str | None, payload: dict[str, Any]
+    ) -> requests.Response:
+        return self.session.put(
+            self._url("/tool/gen"),
+            json=payload,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("删除代码生成记录：{table_ids}")
+    def delete_gen_tables(
+        self, token: str | None, table_ids: str
+    ) -> requests.Response:
+        return self.session.delete(
+            self._url(f"/tool/gen/{table_ids}"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("预览生成代码：{table_id}")
+    def preview_gen_code(
+        self, token: str | None, table_id: int
+    ) -> requests.Response:
+        return self.session.get(
+            self._url(f"/tool/gen/preview/{table_id}"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("下载生成代码：{table_name}")
+    def download_gen_code(
+        self, token: str | None, table_name: str
+    ) -> requests.Response:
+        return self.session.get(
+            self._url(f"/tool/gen/download/{table_name}"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("批量下载生成代码：{tables}")
+    def batch_gen_code(
+        self, token: str | None, tables: str
+    ) -> requests.Response:
+        return self.session.get(
+            self._url("/tool/gen/batchGenCode"),
+            params={"tables": tables},
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )

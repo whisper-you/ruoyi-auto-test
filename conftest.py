@@ -320,6 +320,77 @@ def job_factory(client: RuoYiClient, token: str, db: MySQLClient):
             pass
 
 
+GEN_SOURCE_TABLE_SQL = (
+    "create table {name} ("
+    "id bigint not null auto_increment,"
+    "name varchar(64) default '' comment '名称',"
+    "amount decimal(10,2) default null comment '金额',"
+    "create_time datetime default null comment '创建时间',"
+    "primary key (id)) engine=innodb comment='自动化代码生成表'"
+)
+
+
+def create_gen_source_table(db: MySQLClient, table_name: str) -> None:
+    """给代码生成用例建一张临时业务表；表名只用小写字母和下划线。"""
+    db.execute(f"drop table if exists {table_name}")
+    db.execute(GEN_SOURCE_TABLE_SQL.format(name=table_name))
+
+
+def drop_gen_source_table(db: MySQLClient, table_name: str) -> None:
+    db.execute(f"drop table if exists {table_name}")
+
+
+@pytest.fixture
+def gen_source(db: MySQLClient):
+    """创建临时业务表，用例结束后清掉 gen_table/gen_table_column 并删表。"""
+    names: list[str] = []
+
+    def create() -> str:
+        table_name = f"auto_gen_{uuid.uuid4().hex[:6]}"
+        create_gen_source_table(db, table_name)
+        names.append(table_name)
+        return table_name
+
+    yield create
+
+    for table_name in names:
+        try:
+            db.execute(
+                "delete from gen_table_column where table_id in "
+                "(select table_id from gen_table where table_name = %s)",
+                (table_name,),
+            )
+            db.execute("delete from gen_table where table_name = %s", (table_name,))
+        except Exception:
+            pass
+        try:
+            drop_gen_source_table(db, table_name)
+        except Exception:
+            pass
+
+
+@pytest.fixture
+def gen_factory(client: RuoYiClient, token: str, db: MySQLClient, gen_source):
+    """建临时表并通过接口导入代码生成配置，清理统一交给 gen_source。"""
+
+    def create(**overrides: Any) -> dict[str, Any]:
+        table_name = overrides.get("tableName") or gen_source()
+        resp = client.import_gen_tables(
+            token, table_name, overrides.get("tplWebType", "element-plus")
+        )
+        body = resp.json()
+        assert body.get("code") == 200, f"导入代码生成表失败：{resp.text}"
+        row = db.query_one(
+            "select table_id, class_name, business_name, function_name "
+            "from gen_table where table_name = %s",
+            (table_name,),
+        )
+        assert row, "接口返回成功但库里查不到 gen_table 记录"
+        return {"tableName": table_name, **row}
+
+    return create
+
+
 ROLE_MENU_USER_LIST = 100  # 菜单「用户管理」的权限标识：system:user:list
 ROLE_MENU_DEPT_LIST = 103  # 菜单「部门管理」的权限标识：system:dept:list
 ROOT_DEPT_ID = 100  # 种子数据「若依科技」，测试部门都挂在它下面

@@ -38,9 +38,10 @@
 | 通知公告 | `/system/notice` | 公告增改查删、标题校验、已读标记、已读用户列表、详情接口权限 |
 | 定时任务 | `/monitor/job`、`/monitor/jobLog` | 任务增改查删、cron 与调用目标校验、启停、立即执行、调度日志 |
 | 监控页 | `/monitor/cache`、`/monitor/server` | 缓存概览/键值/清理、服务器 CPU/内存/JVM/磁盘、监控权限 |
-| 操作日志 | `/monitor/operlog` | 异步日志落库验证 |
+| 操作日志 | `/monitor/operlog` | 异步日志落库、按条件导出、按 ID 删除、清空 |
+| 代码生成 | `/tool/gen` | 导入业务表、生成配置编辑、字段/详情查询、预览与 zip 下载、删除配置、导入重复与权限 |
 
-不在本期范围：通用文件上传（`/common/upload`）、代码生成，以及性能与安全渗透测试。
+不在本期范围：通用文件上传（`/common/upload`）、代码生成落盘（`genCode` 自定义路径），以及性能与安全渗透测试。
 
 ## 3. 风险与优先级
 
@@ -73,6 +74,9 @@
 | P2 | 缓存可读登录态 | 有 `monitor:cache:list` 权限即可读取 `login_tokens` 内容，权限分配过宽等于可查看在线用户资料 |
 | P1 | 导入覆盖已有账号 | `updateSupport` 打开时按用户名覆盖资料，误开会改掉线上账号；新账号初始密码取自配置，泄露即批量弱口令 |
 | P1 | 操作日志落库 | 异步写入，失败时接口仍然返回成功，最容易静默漏记 |
+| P1 | 代码生成导入与下载 | 生成配置决定下载的源码内容；同一张表重复导入后按表名查询命中多条记录，预览/下载直接 500，管理员只能手工清理 |
+| P2 | 代码生成配置编辑 | 编辑接口的 `@Validated` 在权限校验之前执行，无权限用户也能通过报错文案探测必填字段；字段的列表/查询配置直接影响生成的页面 |
+| P2 | 代码生成接口权限 | `tool:gen:*` 权限可读取全库表结构与注释并导出源码，属于结构信息泄露面 |
 | P1 | 入参校验与分页边界 | 校验缺失会产生脏数据；pageSize 无上限可一次拉全表 |
 | P2 | 角色/部门/字典/参数只读查询 | 数据面广但风险低 |
 
@@ -85,7 +89,7 @@
 3. **缓存断言**：从 Redis 读取 `captcha_codes:<uuid>` 实现自动登录，测试无需识别图片；读取 `pwd_err_cnt:<user>` 验证失败计数与锁定 TTL。
 4. **权限与安全语义**：区分认证（401，没带 token）与授权（403，登录了但没权限）；单独验证 token 生命周期（登出即失效、伪造 token 401）；再用 `dataScope` 验证横向数据边界（有查询权限但只能看授权部门，且不能按 ID 改/删/重置密码）；所有失败登录用例使用一次性账号，不拿 admin 冒险。
 
-## 5. 用例清单（149 条）
+## 5. 用例清单（160 条）
 
 | 编号 | 用例 | 模块 | 优先级 | 断言要点 |
 |---|---|---|---|---|
@@ -238,6 +242,17 @@
 | G-03 | 导出操作日志 | 日志 | P1 | Content-Type 为 xlsx；按 title=用户管理 过滤后每行「操作模块」一致 |
 | G-04 | 按 operId 删除日志 | 日志 | P1 | 接口 200，库中该记录为 0 |
 | G-05 | 清空操作日志 | 日志 | P2 | 接口 200，水位以下的旧记录全部清除（清空动作自身的新日志除外） |
+| GEN-01 | 数据库表列表随导入变化 | 代码生成 | P2 | 导入前按表名过滤 total=1 且表注释正确；导入后同一过滤 total=0 |
+| GEN-02 | 导入落库与字段推导 | 代码生成 | P1 | `class_name`/`business_name`/`function_name` 推导正确；4 个字段的 Java 类型、主键与自增标记正确 |
+| GEN-03 | 生成配置详情 | 代码生成 | P2 | data 含 info/rows/tables；字段顺序与建表一致 |
+| GEN-04 | 修改生成配置 | 代码生成 | P1 | 功能名与字段 `is_list` 落库；缺表描述返回 500「表描述不能为空」 |
+| GEN-05 | 预览生成代码 | 代码生成 | P2 | data 按模板返回；实体类模板含类名与包路径 |
+| GEN-06 | 下载生成代码 | 代码生成 | P1 | 响应为 zip（Content-Disposition=ruoyi.zip），实体类源码含类名 |
+| GEN-07 | 批量下载两张表 | 代码生成 | P2 | zip 内同时含两个表的实体类文件 |
+| GEN-08 | 删除生成配置 | 代码生成 | P1 | gen_table/gen_table_column 记录清空，业务表保留并重新出现在数据库表列表 |
+| GEN-09 | 重复导入同一张表 | 代码生成 | P1 | 重复导入仍返回 200 并产生第二条配置；按表名下载返回 500「数据处理失败」（F-15） |
+| GEN-10 | 导入不存在的表 | 代码生成 | P2 | 返回 200 但库中无配置，属于静默成功（F-16） |
+| GEN-11 | 生成配置权限 | 代码生成 | P1 | list/dbList/column/import/update/delete/preview/download/batch 均 403 |
 
 ## 6. 测试数据设计
 
@@ -286,13 +301,19 @@
 - `clearCacheAll` 会清空整个 Redis（含 `login_tokens`、`captcha_codes`），用例不主动调用；权限用例里也不执行它，避免权限注解失效时真的清库。
 - 服务器监控只做结构断言（cpu/mem/jvm/sys/sysFiles 与关键字段），不比对具体数值；容器与 CI 环境下的内存、磁盘数值差异很大。
 - 操作日志导出按 `title` 精确过滤后解析 xlsx，断言每行「操作模块」一致；删除按 `operId` 定位；`clean` 清空后按「旧 `oper_id` 区间为 0」断言，而不是断言全表为 0——清空动作自身也会异步写一条日志。
-- 导入用例不手写 Excel：先调 `/importTemplate` 下载官方模板，再按表头名定位列追加一行上传，模板列变了用例会跟着变。导入产生的账号不经过 `user_factory`，由 `imported_users` 登记后物理删除。- 导入新账号的初始密码不写死，从 `sys_config` 的 `sys.user.initPassword` 读出再登录，换配置不会误红。
+- 代码生成用例现场建临时表（`auto_gen_<随机>`，字段 id/name/amount/create_time，注释「自动化代码生成表」）再走 `/importTable` 导入；`gen_source` 的 teardown 先删 `gen_table_column`/`gen_table` 再 drop 表，跑完生成配置和临时表都不应残留。
+- 导入时自动推导：类名按 `convertToCamelCase` 转换（`auto_gen_xxx` → `AutoGenXxx`），业务名取最后一个下划线段，功能名是表注释去掉结尾「表」；字段类型 bigint→Long、varchar→String、decimal→BigDecimal、datetime→Date，主键 id 的 `is_pk`/`is_increment` 都是 1。
+- 下载是内存 zip（`ruoyi.zip`），断言条目名与实体类源码；不调用 `genCode` 自定义路径——`allowOverwrite` 默认 false，且它会往源码目录写文件。
+- `/tool/gen/column/{tableId}` 的 `columnList(Long tableId)` 缺 `@PathVariable`，路径参数绑不上，恒返回空列表（F-17）；前端也没有调用它，字段列表以详情接口的 `rows` 为准。
+- 同一张表重复导入会插入第二条 `gen_table`，按表名查询命中多条后下载/生成代码抛 `TooManyResultsException` 并回显「数据处理失败，请联系管理员」（F-15）；导入不存在的表时 `selectDbTableListByNames` 为空，接口静默返回成功（F-16）。
+- 导入用例不手写 Excel：先调 `/importTemplate` 下载官方模板，再按表头名定位列追加一行上传，模板列变了用例会跟着变。导入产生的账号不经过 `user_factory`，由 `imported_users` 登记后物理删除。
+- 导入新账号的初始密码不写死，从 `sys_config` 的 `sys.user.initPassword` 读出再登录，换配置不会误红。
 - 导出用 `userName` 精确过滤后解析 xlsx，按表头名取列而不是按下标，避免列顺序调整后断言错位；若依导出的工作簿没有默认样式，openpyxl 会告警，已在模块级忽略。
 
 ## 7. 已知限制
 
 - 依赖本机若依环境（Docker 的 MySQL/Redis + 后端 jar）；CI 中通过 GitHub Actions services + 源码构建复现。
-- CI 已在 GitHub Actions 跑通 139 条用例（commit `01a394f`，run 49582173749，`api` 与 `deploy` 均成功）；监控页批次的 7 条待下次推送验证。
+- CI 已在 GitHub Actions 跑通 149 条用例（commit `c04179c`，run 49584329531，`api` 与 `deploy` 均成功）；代码生成批次的 11 条（共 160 条）待下次推送验证。
 - 操作日志是异步写入，用例按 `oper_id` 水位 + 本次 `userName` 轮询 10 秒，不再被历史日志假绿。
 - `/system/config/configKey/{key}` 把配置值放在 `msg` 字段（Java 方法重载 `success(String)` 导致），断言按实际契约写，不按「想当然」的 `data` 写。
 - 部分断言依赖默认种子数据（admin、若依科技、sys_normal_disable），换库或改种子后会红，属预期。
@@ -305,6 +326,9 @@
 - `/system/notice/listTop` 的 `unreadCount` 只统计它返回的最近 5 条正常公告，不是全库未读数；用例按这个口径断言，避免把它当成全局未读计数。
 - 定时任务只验证手动 `run` 后异步落库的调度日志，不等 cron 自然触发；用例创建的任务 cron 都在凌晨，跑测试期间不会自己执行。
 - `clearCacheAll` 未纳入用例：它会清空整个 Redis（含在线会话与验证码），在共享环境里调用等同于让所有人掉线；只验证了其余清理接口。
+- 代码生成只验证接口契约、配置落库和 zip 内容，不验证生成的 Java/Vue 代码能否编译运行；`genCode` 自定义路径落盘与 `allowOverwrite` 开关未覆盖，预览/下载都不写本地文件。
+- 代码生成用例要现场建表，依赖 MySQL 账号有建表权限（本地与 CI 都是 root）；临时表名统一以 `auto_gen_` 开头，便于残留排查。
+- 重复导入产生的第二份配置只靠用例 teardown 清理，不假设接口会拒绝（F-15）；若依日后补上唯一性校验，GEN-09 会变红，需要同步调整。
 
 ## 8. 覆盖矩阵
 
@@ -334,6 +358,7 @@
 | 定时任务 | ✅ JOB-01、JOB-06 ~ JOB-10 | ✅ JOB-02 ~ JOB-05 | ✅ JOB-11（403） | ✅ 落库、强制暂停、物理删除、调度器同步 | ✅ 执行异步落调度日志 |
 | 监控页 | ✅ MON-01 ~ MON-06 | ✅ MON-04 删除后重载 | ✅ MON-07（403） | ✅ 缓存值与库一致、重载写回 | ✅ 直接读 Redis 并清理 |
 | 操作日志 | ✅ G-01 ~ G-05 | — | — | ✅ 落库、导出内容、删除与清空 | ✅ 10 秒轮询 |
+| 代码生成 | ✅ GEN-01 ~ GEN-08 | ✅ GEN-04 必填校验、GEN-09 重复导入、GEN-10 不存在的表 | ✅ GEN-11（403） | ✅ 配置落库与删除、业务表保留 | ✅ 预览与 zip 下载内容 |
 
 明确未覆盖：并发与顺序（多人同时改同一用户）、大数据量下的分页性能、大文件导入导出、UI 层、性能与压力。
 
@@ -355,6 +380,9 @@
 | F-12 | 低 | `/system/post/optionselect` 没有 `@PreAuthorize`，任意登录用户都能读取全部岗位名称/编码，对只有用户查看权限的角色也开放 | PO-07：无岗位权限的 `restricted_token` 调 list/create 均 403，optionselect 返回 200 且带全量岗位 |
 | F-13 | 低 | `GET /system/notice/{id}` 没有 `@PreAuthorize`，任意登录用户都能按 ID 读取公告标题和正文，与列表/增删改的权限控制不一致 | NO-05：无公告权限的 `restricted_token` 调 list/create/update/remove 均 403，getInfo 返回 200 且带公告内容 |
 | F-14 | 低 | 定时任务控制器的 `add`/`edit` 缺 `@Valid`，`SysJob` 上的 `@NotBlank`/`@Size` 全部不生效：空任务名能以 `''` 入库，名称超长时才在数据库层报错并返回通用「数据处理失败」；缺 cron/调用目标时抛的是底层异常文案 | JOB-02、JOB-04：空名新增返回 200 且 `job_name=''`；缺 cron 返回 `cronExpression cannot be null`；缺目标返回 `Cannot load from object array ...`；65 字名称返回「数据处理失败，请联系管理员」 |
+| F-15 | 中 | 代码生成导入不做去重：同一张表可以重复导入，`gen_table` 出现两条同名记录、字段表翻倍；此后按表名下载或 `genCode` 走 `selectOne` 命中多条，抛 `TooManyResultsException`，接口只回显通用「数据处理失败，请联系管理员」，管理员无法在页面上恢复 | GEN-09：第二次 `/importTable` 返回 200，`gen_table` 2 条、`gen_table_column` 8 条；`GET /tool/gen/download/{tableName}` 返回 500；`selectGenTableByName` 返回 `List` 但方法签名是 `GenTable`，仅取第一条，多行时 MyBatis 抛异常 |
+| F-16 | 低 | 导入不存在的表静默成功：`selectDbTableListByNames` 返回空列表时 `importTable` 仍返回 200，不提示表名错误，调用方会以为导入成功 | GEN-10：导入随机表名返回 200，`gen_table` 中无该表记录 |
+| F-17 | 低 | `/tool/gen/column/{tableId}` 的 `columnList(Long tableId)` 缺 `@PathVariable`，路径里的 tableId 绑定不上，恒按 null 查询返回空列表；该接口手写的 `TableDataInfo` 也没有 `code` 字段。前端未调用它，属于死接口 | GEN-03：详情接口 rows 返回 4 个字段，而 `/column/{tableId}` 的 total=0、rows=[]；RuoYi-Vue3 源码里没有该接口的调用 |
 
 处理建议：
 
@@ -372,3 +400,6 @@
 - F-12：确认 `optionselect` 是否是刻意开放给用户表单；若不需要，补 `system:post:list` 或单独权限，并给只有用户管理权限的角色显式授权岗位下拉。
 - F-13：确认公告详情是否应当对无 `system:notice:list` 权限的用户开放（前台公告展示可能需要读权限）；若不需要，补 `@PreAuthorize("@ss.hasPermi('system:notice:query')")`，或单独提供一个只读接口给前台使用。
 - F-14：给 `add`/`edit` 的 `@RequestBody` 加 `@Valid`，让 `@NotBlank`/`@Size` 生效；`misfirePolicy`/`concurrent`/`status` 也可补 `@Pattern` 约束；全局异常处理避免把 `StringUtils.split(null)` 这类底层异常原文回显。
+- F-15：导入前按 `table_name` 查重，已存在时返回明确提示（或覆盖更新）；`selectGenTableByName` 改为按主键/名称 `limit 1` 并在多行时给出业务文案；页面加「重新导入/清理」入口，避免脏配置只能改库。
+- F-16：`importTable` 在 `tableList` 为空时返回「未找到可导入的表」，并列出不存在的表名；前端导入前先调 `/db/list` 校验。
+- F-17：给 `columnList` 补 `@PathVariable`，并改用 `getDataTable` 统一返回结构；若确认前端不用，直接删除该接口，减少攻击面。

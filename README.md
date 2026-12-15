@@ -3,7 +3,7 @@
 [![api-test](https://github.com/whisper-you/ruoyi-auto-test/actions/workflows/test.yml/badge.svg)](https://github.com/whisper-you/ruoyi-auto-test/actions/workflows/test.yml)
 [![Allure 报告](https://img.shields.io/badge/Allure-在线报告-brightgreen)](https://whisper-you.github.io/ruoyi-auto-test/)
 
-基于 **RuoYi-Vue（若依）真实系统** 的接口自动化测试项目：pytest + requests + PyMySQL + Redis + Allure，共 149 条用例。
+基于 **RuoYi-Vue（若依）真实系统** 的接口自动化测试项目：pytest + requests + PyMySQL + Redis + Allure，共 160 条用例。
 
 与常见的「公开 Demo 站点」不同，被测系统是本地完整部署的若依 3.9.3（Spring Boot 3 + MySQL 8 + Redis 7），因此测试不仅能断言接口返回，还能直连数据库和缓存验证数据一致性。
 
@@ -48,6 +48,7 @@ ruoyi-auto-test/
 │   ├── test_job.py             # 定时任务增改删、启停、执行与调度日志（11 条）
 │   ├── test_system_query.py    # 角色/部门/字典/参数（4 条）
 │   ├── test_monitor.py         # 缓存概览/键值/清理、服务器信息（7 条）
+│   ├── test_generator.py       # 代码生成导入/配置/预览/下载/删除（11 条）
 │   └── test_oper_log.py        # 操作日志落库/导出/删除/清空（5 条）
 ├── scripts/
 │   ├── start-env.ps1           # 一键起环境：容器 + 后端（可选前端）
@@ -112,7 +113,7 @@ pytest -m login     # 登录认证与登录安全
 pytest -m permission # 权限边界与路由树
 pytest -m validation # 入参校验与分页边界
 pytest -m user      # 用户管理、导入导出、个人中心
-pytest -m system    # 菜单/角色/部门/岗位/公告、字典/参数、定时任务、缓存监控
+pytest -m system    # 菜单/角色/部门/岗位/公告、字典/参数、定时任务、缓存监控、代码生成
 pytest -m log       # 操作日志、登录日志
 pytest -m api       # 全部接口用例
 ```
@@ -150,5 +151,6 @@ pytest -m api       # 全部接口用例
 - **报告趋势**：CI 用 `actions/cache` 在运行之间传递 `allure-report/history`，生成报告前回填到 `allure-results/history`，Pages 上就能看到通过率趋势和历史对比；首次运行没有历史时自动按基线处理，不会报错。
 - **日志断言可定位**：按 `oper_id` 水位 + 本次 `userName` 匹配异步日志，历史记录不会再让用例假绿。
 - **操作日志管理**：导出按 `title` 过滤后解析 xlsx，断言每行「操作模块」一致；删除按 `operId` 定位；`clean` 清空后按「旧 `oper_id` 区间为 0」断言，而不是断言全表为 0——清空动作自身也会异步写一条日志。
-- **数据零残留**：`user_factory` / `role_factory` / `dept_factory` / `post_factory` / `notice_factory` / `job_factory` 创建的数据在 teardown 中接口删除 + SQL 物理删除，关联表（含 `sys_notice_read`、`sys_job_log`）一并清理；账号清理还会按 userName 删掉残留的 `login_tokens:*`（导入账号同样处理），避免已删用户的会话继续出现在在线用户列表里。
+- **代码生成**：现场建临时表再走 `/importTable`，验证类名/业务名/功能名和字段类型的推导；配置落在 `gen_table`/`gen_table_column`，删除只删配置、不动业务表。下载直接解析内存 zip 校验源码内容。用例同时记录三处现状：重复导入同一张表不报错，之后按表名下载 500（F-15）；导入不存在的表静默返回成功（F-16）；`/tool/gen/column/{tableId}` 缺 `@PathVariable`，恒返回空列表（F-17）。
+- **数据零残留**：`user_factory` / `role_factory` / `dept_factory` / `post_factory` / `notice_factory` / `job_factory` / `gen_source` 创建的数据在 teardown 中接口删除 + SQL 物理删除，关联表（含 `sys_notice_read`、`sys_job_log`、`gen_table_column`）一并清理，临时业务表直接 drop；账号清理还会按 userName 删掉残留的 `login_tokens:*`（导入账号同样处理），避免已删用户的会话继续出现在在线用户列表里。
 - **三层断言**：接口契约 → 数据库 → 缓存，见 [TEST_DESIGN.md](TEST_DESIGN.md)。
