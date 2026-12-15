@@ -419,6 +419,31 @@ class RuoYiClient:
             timeout=TIMEOUT,
         )
 
+    @allure.step("导出操作日志")
+    def export_oper_logs(self, token: str | None, **params: Any) -> requests.Response:
+        return self.session.post(
+            self._url("/monitor/operlog/export"),
+            params=params or None,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("删除操作日志：{oper_ids}")
+    def delete_oper_logs(self, token: str | None, oper_ids: str) -> requests.Response:
+        return self.session.delete(
+            self._url(f"/monitor/operlog/{oper_ids}"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("清空操作日志")
+    def clean_oper_logs(self, token: str | None) -> requests.Response:
+        return self.session.delete(
+            self._url("/monitor/operlog/clean"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
     # ---------- 导入导出 ----------
 
     @allure.step("导出用户")

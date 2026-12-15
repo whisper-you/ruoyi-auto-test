@@ -5,18 +5,23 @@
 避免历史日志让用例假绿。
 """
 import time
+from io import BytesIO
 
 import allure
 import pytest
+from openpyxl import load_workbook
 
 pytestmark = [
     pytest.mark.api,
     pytest.mark.log,
+    # 若依导出的 xlsx 不带默认样式，openpyxl 会告警，读文件不影响断言
+    pytest.mark.filterwarnings("ignore:Workbook contains no default style:UserWarning"),
     allure.epic("若依系统管理"),
     allure.feature("操作日志"),
 ]
 
 TIMEOUT = 10
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 def _watermark(db) -> int:
@@ -80,3 +85,62 @@ def test_oper_log_list_api_returns_records(client, token, db, user_factory):
     assert body["code"] == 200
     assert matched, "10 秒内列表接口没有返回本次操作日志"
     assert matched["operId"] > start
+
+
+@allure.story("导出")
+@allure.title("导出操作日志包含指定的系统模块")
+def test_export_oper_logs(client, token, db, user_factory):
+    start = _watermark(db)
+    user = user_factory()
+    assert _wait_new_user_log(db, start, user["userName"]), "10 秒内没有等到本次操作日志"
+
+    resp = client.export_oper_logs(token, title="用户管理", operName="admin")
+    assert resp.status_code == 200
+    assert resp.headers["Content-Type"].startswith(XLSX)
+
+    ws = load_workbook(BytesIO(resp.content)).active
+    headers = [cell.value for cell in ws[1]]
+    assert "操作模块" in headers
+    rows = list(ws.iter_rows(min_row=2, values_only=True))
+    assert rows, "导出结果为空"
+    index = headers.index("操作模块")
+    assert all(row[index] == "用户管理" for row in rows)
+
+
+@allure.story("删除")
+@allure.title("按 operId 删除单条操作日志")
+def test_delete_oper_log(client, token, db, user_factory):
+    start = _watermark(db)
+    user = user_factory()
+    row = _wait_new_user_log(db, start, user["userName"])
+    assert row, "10 秒内没有等到本次操作日志"
+
+    body = client.delete_oper_logs(token, str(row["oper_id"])).json()
+    assert body["code"] == 200
+    assert (
+        db.query_one(
+            "select count(*) as c from sys_oper_log where oper_id = %s",
+            (row["oper_id"],),
+        )["c"]
+        == 0
+    )
+
+
+@allure.story("清空")
+@allure.title("清空操作日志")
+def test_clean_oper_logs(client, token, db):
+    # 先给前序异步日志一点落库时间，清空后它们不会再以旧 ID 出现
+    max_before = db.query_one(
+        "select coalesce(max(oper_id), 0) as m from sys_oper_log"
+    )["m"]
+    time.sleep(0.5)
+
+    body = client.clean_oper_logs(token).json()
+    assert body["code"] == 200
+    assert (
+        db.query_one(
+            "select count(*) as c from sys_oper_log where oper_id <= %s",
+            (max_before,),
+        )["c"]
+        == 0
+    )
