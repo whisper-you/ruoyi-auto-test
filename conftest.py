@@ -106,6 +106,37 @@ def db() -> Iterator[MySQLClient]:
     conn.close()
 
 
+# 若依的 ruoyi.profile，上传文件落在它下面；本机没有 D 盘时可用
+# `subst D: <目录>` 临时映射，CI 的 Linux 会把它当成相对路径。
+UPLOAD_PROFILE = os.getenv("RUOYI_PROFILE", "D:/ruoyi/uploadPath")
+
+
+def upload_path(file_name: str) -> Path:
+    """把接口返回的 `/profile/...` 映射成服务器上的真实路径。"""
+    relative = file_name.split("/profile", 1)[-1].lstrip("/")
+    return Path(UPLOAD_PROFILE) / relative
+
+
+@pytest.fixture
+def uploaded_files():
+    """登记用例上传的文件，结束后从上传目录删除，避免残留占空间。"""
+    paths: list[Path] = []
+
+    def track(file_name: str) -> Path:
+        path = upload_path(file_name)
+        paths.append(path)
+        return path
+
+    yield track
+
+    for path in paths:
+        try:
+            if path.is_file():
+                path.unlink()
+        except OSError:
+            pass
+
+
 def user_payload(**overrides: Any) -> dict[str, Any]:
     """一份合法的用户数据；账号带随机后缀，避免和历史数据撞车。
 

@@ -1101,3 +1101,77 @@ class RuoYiClient:
             headers=self.auth_headers(token),
             timeout=TIMEOUT,
         )
+
+    # ---------- 文件上传与下载 ----------
+
+    @allure.step("上传文件：{filename}")
+    def upload_file(
+        self,
+        token: str | None,
+        filename: str,
+        content: bytes,
+        content_type: str = "application/octet-stream",
+    ) -> requests.Response:
+        return self.session.post(
+            self._url("/common/upload"),
+            headers=self.auth_headers(token),
+            files={"file": (filename, content, content_type)},
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("上传多个文件")
+    def upload_files(
+        self,
+        token: str | None,
+        files: list[tuple[str, bytes]],
+        content_type: str = "application/octet-stream",
+    ) -> requests.Response:
+        return self.session.post(
+            self._url("/common/uploads"),
+            headers=self.auth_headers(token),
+            files=[("files", (name, content, content_type)) for name, content in files],
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("上传头像：{filename}")
+    def upload_avatar(
+        self,
+        token: str | None,
+        filename: str,
+        content: bytes,
+        content_type: str = "image/png",
+    ) -> requests.Response:
+        return self.session.post(
+            self._url("/system/user/profile/avatar"),
+            headers=self.auth_headers(token),
+            files={"avatarfile": (filename, content, content_type)},
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("下载本地资源：{resource}")
+    def download_resource(
+        self, token: str | None, resource: str
+    ) -> requests.Response:
+        return self.session.get(
+            self._url("/common/download/resource"),
+            params={"resource": resource},
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("通用下载：{file_name}")
+    def common_download(
+        self, token: str | None, file_name: str, *, delete: bool = False
+    ) -> requests.Response:
+        return self.session.get(
+            self._url("/common/download"),
+            params={"fileName": file_name, "delete": "true" if delete else "false"},
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("访问上传后的资源")
+    def get_resource(self, path: str) -> requests.Response:
+        """`/profile/**` 是匿名可读的静态资源，path 可以是 url 或 /profile/..."""
+        url = path if path.startswith("http") else f"{self.base_url}{path}"
+        return self.session.get(url, timeout=TIMEOUT)

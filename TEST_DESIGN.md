@@ -40,8 +40,9 @@
 | 监控页 | `/monitor/cache`、`/monitor/server` | 缓存概览/键值/清理、服务器 CPU/内存/JVM/磁盘、监控权限 |
 | 操作日志 | `/monitor/operlog` | 异步日志落库、按条件导出、按 ID 删除、清空 |
 | 代码生成 | `/tool/gen` | 导入业务表、生成配置编辑、字段/详情查询、预览与 zip 下载、删除配置、导入重复与权限 |
+| 文件上传/下载 | `/common/upload`、`/common/uploads`、`/common/download/**`、`/system/user/profile/avatar` | 单/多文件上传与落盘、扩展名/文件名/大小校验、头像更新、本地资源与通用下载 |
 
-不在本期范围：通用文件上传（`/common/upload`）、代码生成落盘（`genCode` 自定义路径），以及性能与安全渗透测试。
+不在本期范围：代码生成落盘（`genCode` 自定义路径）、超大文件的流式上传，以及性能与安全渗透测试。
 
 ## 3. 风险与优先级
 
@@ -77,6 +78,8 @@
 | P1 | 代码生成导入与下载 | 生成配置决定下载的源码内容；同一张表重复导入后按表名查询命中多条记录，预览/下载直接 500，管理员只能手工清理 |
 | P2 | 代码生成配置编辑 | 编辑接口的 `@Validated` 在权限校验之前执行，无权限用户也能通过报错文案探测必填字段；字段的列表/查询配置直接影响生成的页面 |
 | P2 | 代码生成接口权限 | `tool:gen:*` 权限可读取全库表结构与注释并导出源码，属于结构信息泄露面 |
+| P1 | 上传文件与落盘 | 上传是外部内容进入服务端的入口：白名单、文件名长度、大小上限任何一项失效都可能写入危险文件或占满磁盘；上传目录不可写时接口直接失败 |
+| P2 | 下载接口异常处理 | `/common/download` 与 `/common/download/resource` 捕获异常后只打日志、仍返回 200 空体，调用方无法区分「文件不存在/非法路径」和「空文件」 |
 | P1 | 入参校验与分页边界 | 校验缺失会产生脏数据；pageSize 无上限可一次拉全表 |
 | P2 | 角色/部门/字典/参数只读查询 | 数据面广但风险低 |
 
@@ -89,7 +92,7 @@
 3. **缓存断言**：从 Redis 读取 `captcha_codes:<uuid>` 实现自动登录，测试无需识别图片；读取 `pwd_err_cnt:<user>` 验证失败计数与锁定 TTL。
 4. **权限与安全语义**：区分认证（401，没带 token）与授权（403，登录了但没权限）；单独验证 token 生命周期（登出即失效、伪造 token 401）；再用 `dataScope` 验证横向数据边界（有查询权限但只能看授权部门，且不能按 ID 改/删/重置密码）；所有失败登录用例使用一次性账号，不拿 admin 冒险。
 
-## 5. 用例清单（160 条）
+## 5. 用例清单（172 条）
 
 | 编号 | 用例 | 模块 | 优先级 | 断言要点 |
 |---|---|---|---|---|
@@ -253,6 +256,18 @@
 | GEN-09 | 重复导入同一张表 | 代码生成 | P1 | 重复导入仍返回 200 并产生第二条配置；按表名下载返回 500「数据处理失败」（F-15） |
 | GEN-10 | 导入不存在的表 | 代码生成 | P2 | 返回 200 但库中无配置，属于静默成功（F-16） |
 | GEN-11 | 生成配置权限 | 代码生成 | P1 | list/dbList/column/import/update/delete/preview/download/batch 均 403 |
+| UP-01 | 上传单个文件 | 文件上传下载 | P1 | code=200；`/profile/upload/` 下文件存在且字节一致；匿名访问 `/profile/**` 返回同样内容 |
+| UP-02 | 一次上传多个文件 | 文件上传下载 | P1 | `fileNames` 为两个逗号分隔值，两个文件都落盘且可访问 |
+| UP-03 | 扩展名不在白名单 | 文件上传下载 | P1 | code=500，msg 含「后缀[exe]不正确」 |
+| UP-04 | 原文件名超过 100 字符 | 文件上传下载 | P2 | code=500，msg 含「上传的文件名最长100个字符」 |
+| UP-05 | 超过 multipart 上限 | 文件上传下载 | P1 | 11MB 文件 code=500，msg 为底层英文「Maximum upload size exceeded」（F-18） |
+| UP-06 | 未登录上传 | 文件上传下载 | P1 | code=401 |
+| UP-07 | 上传头像 | 文件上传下载 | P1 | `imgUrl` 以 `/profile/avatar/` 开头；`sys_user.avatar` 与 `getInfo` 同步；第二次上传后旧头像文件被删除 |
+| UP-08 | 头像非图片扩展名 | 文件上传下载 | P1 | code=500，msg 含「后缀[txt]不正确」，库中头像不变 |
+| UP-09 | 下载已上传资源 | 文件上传下载 | P2 | 内容一致；Content-Type 为 octet-stream，带 attachment |
+| UP-10 | 非法资源下载 | 文件上传下载 | P2 | 路径穿越与白名单外后缀都返回 200 空体（F-19） |
+| UP-11 | 通用下载并删除源文件 | 文件上传下载 | P2 | 内容一致；`delete=true` 后 download 目录下文件消失 |
+| UP-12 | 非法/不存在的下载名 | 文件上传下载 | P2 | 路径穿越与不存在的文件都返回 200 空体（F-19） |
 
 ## 6. 测试数据设计
 
@@ -306,6 +321,12 @@
 - 下载是内存 zip（`ruoyi.zip`），断言条目名与实体类源码；不调用 `genCode` 自定义路径——`allowOverwrite` 默认 false，且它会往源码目录写文件。
 - `/tool/gen/column/{tableId}` 的 `columnList(Long tableId)` 缺 `@PathVariable`，路径参数绑不上，恒返回空列表（F-17）；前端也没有调用它，字段列表以详情接口的 `rows` 为准。
 - 同一张表重复导入会插入第二条 `gen_table`，按表名查询命中多条后下载/生成代码抛 `TooManyResultsException` 并回显「数据处理失败，请联系管理员」（F-15）；导入不存在的表时 `selectDbTableListByNames` 为空，接口静默返回成功（F-16）。
+- 上传目录来自 `ruoyi.profile`（默认 `D:/ruoyi/uploadPath`），本机没有 D 盘时用 `subst D: <目录>` 临时映射；CI 的 Linux 把它当相对路径，文件落在 workspace 里。测试按 `RUOYI_PROFILE` 环境变量（默认同默认值）把 `/profile/...` 映射成磁盘路径，比对字节后删除。
+- 通用上传的文件名是「日期目录/原名_序列.扩展名」（头像用 UUID），接口返回的 `fileName` 形如 `/profile/upload/2026/12/16/xxx.png`，`url` 为后端地址加 `fileName`；`/profile/**` 在 SecurityConfig 里匿名放行，可直接 GET。
+- 扩展名白名单是 `MimeTypeUtils.DEFAULT_ALLOWED_EXTENSION`（图片/Office/压缩包/视频），头像只用 `IMAGE_EXTENSION`；原文件名最长 100 字符。代码里的 50MB 上限被 application.yml 的 10MB 抢先，超限时回显英文底层异常（F-18）。
+- 头像上传会更新 `sys_user.avatar` 和当前登录快照，第二次上传时删掉旧头像文件；用例用一次性账号，避免动 admin 的头像。
+- `/common/download` 只读 `profile/download/` 下的文件，`delete=true` 下载后删除；两个下载接口都把异常吞掉，非法路径/不存在的文件返回 200 空体（F-19）。
+- 上传的文件登记在 `uploaded_files`，用例结束从磁盘删除；Windows 下杀软偶尔短暂占用会让 `delete` 首次失败，用例重复一次下载请求再断言，避免偶发红灯。
 - 导入用例不手写 Excel：先调 `/importTemplate` 下载官方模板，再按表头名定位列追加一行上传，模板列变了用例会跟着变。导入产生的账号不经过 `user_factory`，由 `imported_users` 登记后物理删除。
 - 导入新账号的初始密码不写死，从 `sys_config` 的 `sys.user.initPassword` 读出再登录，换配置不会误红。
 - 导出用 `userName` 精确过滤后解析 xlsx，按表头名取列而不是按下标，避免列顺序调整后断言错位；若依导出的工作簿没有默认样式，openpyxl 会告警，已在模块级忽略。
@@ -313,7 +334,7 @@
 ## 7. 已知限制
 
 - 依赖本机若依环境（Docker 的 MySQL/Redis + 后端 jar）；CI 中通过 GitHub Actions services + 源码构建复现。
-- CI 已在 GitHub Actions 跑通 149 条用例（commit `c04179c`，run 49584329531，`api` 与 `deploy` 均成功）；代码生成批次的 11 条（共 160 条）待下次推送验证。
+- CI 最近一次成功是 149 条用例（commit `c04179c`，run 49584329531，`api` 与 `deploy` 均成功）；本地已跑通 172 条，代码生成（11 条）与文件上传下载（12 条）待下次推送验证。
 - 操作日志是异步写入，用例按 `oper_id` 水位 + 本次 `userName` 轮询 10 秒，不再被历史日志假绿。
 - `/system/config/configKey/{key}` 把配置值放在 `msg` 字段（Java 方法重载 `success(String)` 导致），断言按实际契约写，不按「想当然」的 `data` 写。
 - 部分断言依赖默认种子数据（admin、若依科技、sys_normal_disable），换库或改种子后会红，属预期。
@@ -329,6 +350,10 @@
 - 代码生成只验证接口契约、配置落库和 zip 内容，不验证生成的 Java/Vue 代码能否编译运行；`genCode` 自定义路径落盘与 `allowOverwrite` 开关未覆盖，预览/下载都不写本地文件。
 - 代码生成用例要现场建表，依赖 MySQL 账号有建表权限（本地与 CI 都是 root）；临时表名统一以 `auto_gen_` 开头，便于残留排查。
 - 重复导入产生的第二份配置只靠用例 teardown 清理，不假设接口会拒绝（F-15）；若依日后补上唯一性校验，GEN-09 会变红，需要同步调整。
+- 上传用例依赖后端 `ruoyi.profile` 可写：本机没有 D 盘时用 `subst D: <目录>` 临时映射（重启后失效），也可以启动后端时传 `--ruoyi.profile`；CI 的 Linux 会把它当相对路径，不需要额外配置。
+- 文件大小只验证 11MB 被拒（multipart 上限 10MB），不测接近上限的成功上传、分级上传或流式处理。
+- `/common/download` 的正常路径由测试直接把文件放进 `profile/download/`，不依赖导出接口；导出内容在 IE-05、G-03 单独覆盖。
+- 上传/头像用例只清理自己登记的文件；上传目录里历史遗留的文件不在用例清理范围内。
 
 ## 8. 覆盖矩阵
 
@@ -359,6 +384,7 @@
 | 监控页 | ✅ MON-01 ~ MON-06 | ✅ MON-04 删除后重载 | ✅ MON-07（403） | ✅ 缓存值与库一致、重载写回 | ✅ 直接读 Redis 并清理 |
 | 操作日志 | ✅ G-01 ~ G-05 | — | — | ✅ 落库、导出内容、删除与清空 | ✅ 10 秒轮询 |
 | 代码生成 | ✅ GEN-01 ~ GEN-08 | ✅ GEN-04 必填校验、GEN-09 重复导入、GEN-10 不存在的表 | ✅ GEN-11（403） | ✅ 配置落库与删除、业务表保留 | ✅ 预览与 zip 下载内容 |
+| 文件上传下载 | ✅ UP-01、UP-02、UP-07、UP-09、UP-11 | ✅ UP-03 ~ UP-05、UP-08、UP-10、UP-12 | ✅ UP-06（401） | ✅ 落盘字节、`sys_user.avatar`、旧头像删除 | ✅ 静态资源匿名读取、下载后删除 |
 
 明确未覆盖：并发与顺序（多人同时改同一用户）、大数据量下的分页性能、大文件导入导出、UI 层、性能与压力。
 
@@ -383,6 +409,8 @@
 | F-15 | 中 | 代码生成导入不做去重：同一张表可以重复导入，`gen_table` 出现两条同名记录、字段表翻倍；此后按表名下载或 `genCode` 走 `selectOne` 命中多条，抛 `TooManyResultsException`，接口只回显通用「数据处理失败，请联系管理员」，管理员无法在页面上恢复 | GEN-09：第二次 `/importTable` 返回 200，`gen_table` 2 条、`gen_table_column` 8 条；`GET /tool/gen/download/{tableName}` 返回 500；`selectGenTableByName` 返回 `List` 但方法签名是 `GenTable`，仅取第一条，多行时 MyBatis 抛异常 |
 | F-16 | 低 | 导入不存在的表静默成功：`selectDbTableListByNames` 返回空列表时 `importTable` 仍返回 200，不提示表名错误，调用方会以为导入成功 | GEN-10：导入随机表名返回 200，`gen_table` 中无该表记录 |
 | F-17 | 低 | `/tool/gen/column/{tableId}` 的 `columnList(Long tableId)` 缺 `@PathVariable`，路径里的 tableId 绑定不上，恒按 null 查询返回空列表；该接口手写的 `TableDataInfo` 也没有 `code` 字段。前端未调用它，属于死接口 | GEN-03：详情接口 rows 返回 4 个字段，而 `/column/{tableId}` 的 total=0、rows=[]；RuoYi-Vue3 源码里没有该接口的调用 |
+| F-18 | 低 | 上传大小有两套限制：`application.yml` 的 `max-file-size: 10MB` 先于 `FileUploadUtils.DEFAULT_MAX_SIZE`（50MB）生效，代码里的 50MB 永远走不到；超限时抛 `MaxUploadSizeExceededException`，接口返回英文底层文案「Maximum upload size exceeded」，与业务错误文案不一致 | UP-05：11MB 文件返回 `code=500`、`msg=Maximum upload size exceeded`；10MB 以内正常落盘 |
+| F-19 | 低 | `/common/download` 与 `/common/download/resource` 捕获异常后只打日志，接口仍返回 HTTP 200 空体：非法文件名、路径穿越、文件不存在都无法与「空文件」区分，调用方拿不到失败信号 | UP-10、UP-12：`resource=/profile/../application.yml`、`.jsp`、`fileName=../../application.yml`、不存在的文件均返回 200 且 content 为空 |
 
 处理建议：
 
@@ -403,3 +431,5 @@
 - F-15：导入前按 `table_name` 查重，已存在时返回明确提示（或覆盖更新）；`selectGenTableByName` 改为按主键/名称 `limit 1` 并在多行时给出业务文案；页面加「重新导入/清理」入口，避免脏配置只能改库。
 - F-16：`importTable` 在 `tableList` 为空时返回「未找到可导入的表」，并列出不存在的表名；前端导入前先调 `/db/list` 校验。
 - F-17：给 `columnList` 补 `@PathVariable`，并改用 `getDataTable` 统一返回结构；若确认前端不用，直接删除该接口，减少攻击面。
+- F-18：把 multipart 上限与 `FileUploadUtils` 的常量对齐（或删掉代码里永远走不到的 50MB 分支），并在全局异常处理里把 `MaxUploadSizeExceededException` 转成中文业务文案（如「上传文件不能超过 10MB」）。
+- F-19：两个下载接口失败时返回明确的 `AjaxResult`（文件不存在 404、非法路径 403），只有成功时才写二进制流；前端据此提示而不是静默当成空文件。
