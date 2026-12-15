@@ -600,3 +600,80 @@ class RuoYiClient:
             timeout=TIMEOUT,
         )
 
+    # ---------- 个人中心 ----------
+
+    @allure.step("查询个人信息")
+    def get_profile(self, token: str | None) -> requests.Response:
+        """返回 data=当前登录用户 + roleGroup/postGroup。"""
+        return self.session.get(
+            self._url("/system/user/profile"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("修改个人信息")
+    def update_profile(self, token: str | None, payload: dict[str, Any]) -> requests.Response:
+        return self.session.put(
+            self._url("/system/user/profile"),
+            json=payload,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("修改本人密码")
+    def update_my_password(
+        self, token: str | None, old_password: str, new_password: str
+    ) -> requests.Response:
+        return self.session.put(
+            self._url("/system/user/profile/updatePwd"),
+            json={"oldPassword": old_password, "newPassword": new_password},
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    # ---------- 登录日志 ----------
+
+    @allure.step("查询登录日志")
+    def list_login_logs(self, token: str | None, **params: Any) -> requests.Response:
+        return self.session.get(
+            self._url("/monitor/logininfor/list"),
+            params=params or None,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("删除登录日志：{info_ids}")
+    def delete_login_logs(self, token: str | None, info_ids: str) -> requests.Response:
+        return self.session.delete(
+            self._url(f"/monitor/logininfor/{info_ids}"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("清空登录日志")
+    def clean_login_logs(self, token: str | None) -> requests.Response:
+        return self.session.delete(
+            self._url("/monitor/logininfor/clean"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("解锁账号：{user_name}")
+    def unlock_login_user(self, token: str | None, user_name: str) -> requests.Response:
+        """清掉 pwd_err_cnt:<userName>，让锁定中的账号可以立即重试登录。"""
+        return self.session.get(
+            self._url(f"/monitor/logininfor/unlock/{user_name}"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    # ---------- 登录用户路由 ----------
+
+    @allure.step("查询登录用户路由")
+    def get_routers(self, token: str | None) -> requests.Response:
+        return self.session.get(
+            self._url("/getRouters"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
