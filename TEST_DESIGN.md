@@ -37,6 +37,7 @@
 | 岗位管理 | `/system/post` | 岗位增改查、名称/编码唯一、删除保护与物理删除、下拉接口 |
 | 通知公告 | `/system/notice` | 公告增改查删、标题校验、已读标记、已读用户列表、详情接口权限 |
 | 定时任务 | `/monitor/job`、`/monitor/jobLog` | 任务增改查删、cron 与调用目标校验、启停、立即执行、调度日志 |
+| 监控页 | `/monitor/cache`、`/monitor/server` | 缓存概览/键值/清理、服务器 CPU/内存/JVM/磁盘、监控权限 |
 | 操作日志 | `/monitor/operlog` | 异步日志落库验证 |
 
 不在本期范围：通用文件上传（`/common/upload`）、代码生成，以及性能与安全渗透测试。
@@ -68,6 +69,8 @@
 | P2 | 公告已读记录一致性 | 公告删除后已读记录若不级联清理，`sys_notice_read` 会残留指向已删公告；已读计数也会对不上 |
 | P1 | 定时任务调用目标 | 任务执行等于在服务端调用任意 bean 方法，白名单一旦失效就是代码执行入口；执行失败只落调度日志，没有告警 |
 | P2 | 定时任务入参校验 | 控制器缺 `@Valid`，空任务名也能入库；名称超长直接落库报错并返回通用「数据处理失败」（F-14） |
+| P2 | 一键清空缓存 | `clearCacheAll` 一次清空整个 Redis（含 `login_tokens`、验证码），接口没有二次确认，误操作会让全部在线用户掉线 |
+| P2 | 缓存可读登录态 | 有 `monitor:cache:list` 权限即可读取 `login_tokens` 内容，权限分配过宽等于可查看在线用户资料 |
 | P1 | 导入覆盖已有账号 | `updateSupport` 打开时按用户名覆盖资料，误开会改掉线上账号；新账号初始密码取自配置，泄露即批量弱口令 |
 | P1 | 操作日志落库 | 异步写入，失败时接口仍然返回成功，最容易静默漏记 |
 | P1 | 入参校验与分页边界 | 校验缺失会产生脏数据；pageSize 无上限可一次拉全表 |
@@ -82,7 +85,7 @@
 3. **缓存断言**：从 Redis 读取 `captcha_codes:<uuid>` 实现自动登录，测试无需识别图片；读取 `pwd_err_cnt:<user>` 验证失败计数与锁定 TTL。
 4. **权限与安全语义**：区分认证（401，没带 token）与授权（403，登录了但没权限）；单独验证 token 生命周期（登出即失效、伪造 token 401）；再用 `dataScope` 验证横向数据边界（有查询权限但只能看授权部门，且不能按 ID 改/删/重置密码）；所有失败登录用例使用一次性账号，不拿 admin 冒险。
 
-## 5. 用例清单（139 条）
+## 5. 用例清单（146 条）
 
 | 编号 | 用例 | 模块 | 优先级 | 断言要点 |
 |---|---|---|---|---|
@@ -223,6 +226,13 @@
 | JOB-09 | 删除任务 | 定时任务 | P1 | 库中删除；再 run 返回 500「任务不存在或已过期」 |
 | JOB-10 | 调度日志查询与删除 | 定时任务 | P2 | 按 jobName 查到刚产生的日志；按 jobLogId 删除后库中为 0 |
 | JOB-11 | 任务权限 | 定时任务 | P1 | list/get/add/edit/remove/changeStatus/run/日志 全部 403 |
+| MON-01 | 缓存概览 | 监控页 | P2 | info 含 redis_version、dbSize 为整数、commandStats 非空且值为数字 |
+| MON-02 | 缓存名称列表 | 监控页 | P2 | 恰为七个内置命名空间，remark 均非空 |
+| MON-03 | 缓存键与值 | 监控页 | P1 | `getKeys` 含种子参数键；`getValue` 的 cacheValue 反序列化后与库中值一致 |
+| MON-04 | 删除单个缓存键后重载 | 监控页 | P1 | 删除后 Redis 键消失；再调参数接口从库重载并写回缓存 |
+| MON-05 | 按前缀清理缓存 | 监控页 | P2 | 自定义命名空间的两个键都能查到，清理后 Redis 中都不存在 |
+| MON-06 | 服务器信息 | 监控页 | P2 | cpu/mem/jvm/sys/sysFiles 五块齐全，cpuNum≥1、mem.total>0、磁盘项有名称 |
+| MON-07 | 监控权限 | 监控页 | P1 | 无权限角色访问缓存与服务器接口均 403 |
 | G-01 | 操作日志落库 | 日志 | P1 | sys_oper_log 最新记录 business_type=1、status=0、oper_name=admin |
 | G-02 | 日志接口可查 | 日志 | P2 | 列表包含「用户管理」 |
 
@@ -268,13 +278,17 @@
 - 调用目标白名单只允许 `com.ruoyi.quartz.task` 下的 bean（`ryTask`）；用例用 `rmi:`/`ldap:`/`http:`、`org.springframework` 包和 `sysUserServiceImpl` 分别命中四个拒绝分支，并确认不落库。
 - 定时任务控制器缺 `@Valid`，`SysJob` 上的 `@NotBlank`/`@Size` 都不生效：空任务名会以 `''` 入库（F-14），名称超长则触发数据库报错并返回通用文案；用例按现状断言并主动删掉空名任务。
 - `job_factory` 的 teardown 先调删除接口（同时移除调度器里的 job），再 SQL 清 `sys_job` 与 `sys_job_log`，避免 quartz 里留下拿不到任务行的 jobKey。
+- 缓存清理用例只删「可自愈」的键：`sys_config:sys.user.initPassword` 删掉后再调 `/system/config/configKey`，服务会从库重载并写回缓存，断言两边值一致；按前缀清理用自定义 `auto_cache_<随机>` 命名空间，不碰内置数据。
+- `getValue` 的回显经过 `SysCache` 构造器处理：`cacheName` 去掉冒号（`sys_config:` → `sys_config`）、`cacheKey` 剥掉前缀（`sys.user.initPassword`），`cacheValue` 是 Redis 里的原始序列化文本，字符串带引号、对象带 `@type`，断言前要反序列化。
+- `clearCacheAll` 会清空整个 Redis（含 `login_tokens`、`captcha_codes`），用例不主动调用；权限用例里也不执行它，避免权限注解失效时真的清库。
+- 服务器监控只做结构断言（cpu/mem/jvm/sys/sysFiles 与关键字段），不比对具体数值；容器与 CI 环境下的内存、磁盘数值差异很大。
 - 导入用例不手写 Excel：先调 `/importTemplate` 下载官方模板，再按表头名定位列追加一行上传，模板列变了用例会跟着变。导入产生的账号不经过 `user_factory`，由 `imported_users` 登记后物理删除。- 导入新账号的初始密码不写死，从 `sys_config` 的 `sys.user.initPassword` 读出再登录，换配置不会误红。
 - 导出用 `userName` 精确过滤后解析 xlsx，按表头名取列而不是按下标，避免列顺序调整后断言错位；若依导出的工作簿没有默认样式，openpyxl 会告警，已在模块级忽略。
 
 ## 7. 已知限制
 
 - 依赖本机若依环境（Docker 的 MySQL/Redis + 后端 jar）；CI 中通过 GitHub Actions services + 源码构建复现。
-- CI 已在 GitHub Actions 跑通 128 条用例（commit `386d108`，run 49580067199，`api` 与 `deploy` 均成功）；定时任务批次的 11 条待下次推送验证。
+- CI 已在 GitHub Actions 跑通 139 条用例（commit `01a394f`，run 49582173749，`api` 与 `deploy` 均成功）；监控页批次的 7 条待下次推送验证。
 - 操作日志是异步写入，用例按 `oper_id` 水位 + 本次 `userName` 轮询 10 秒，不再被历史日志假绿。
 - `/system/config/configKey/{key}` 把配置值放在 `msg` 字段（Java 方法重载 `success(String)` 导致），断言按实际契约写，不按「想当然」的 `data` 写。
 - 部分断言依赖默认种子数据（admin、若依科技、sys_normal_disable），换库或改种子后会红，属预期。
@@ -285,6 +299,7 @@
 - `/system/post/optionselect` 没有权限校验（F-12），用例按现状断言；若后续补上权限，PO-07 会变红，需要同步调整。
 - `/system/notice/listTop` 的 `unreadCount` 只统计它返回的最近 5 条正常公告，不是全库未读数；用例按这个口径断言，避免把它当成全局未读计数。
 - 定时任务只验证手动 `run` 后异步落库的调度日志，不等 cron 自然触发；用例创建的任务 cron 都在凌晨，跑测试期间不会自己执行。
+- `clearCacheAll` 未纳入用例：它会清空整个 Redis（含在线会话与验证码），在共享环境里调用等同于让所有人掉线；只验证了其余清理接口。
 
 ## 8. 覆盖矩阵
 
@@ -312,6 +327,7 @@
 | 岗位管理 | ✅ PO-01 ~ PO-05 | ✅ PO-02、PO-06 | ✅ PO-07（403，下拉例外） | ✅ 落库、唯一约束、物理删除 | — |
 | 通知公告 | ✅ NO-01、NO-02、NO-06 ~ NO-08 | ✅ NO-04 | ✅ NO-05（增删改 403，详情 200） | ✅ 落库、物理删除、已读记录级联 | ✅ 已读标记与未读计数 |
 | 定时任务 | ✅ JOB-01、JOB-06 ~ JOB-10 | ✅ JOB-02 ~ JOB-05 | ✅ JOB-11（403） | ✅ 落库、强制暂停、物理删除、调度器同步 | ✅ 执行异步落调度日志 |
+| 监控页 | ✅ MON-01 ~ MON-06 | ✅ MON-04 删除后重载 | ✅ MON-07（403） | ✅ 缓存值与库一致、重载写回 | ✅ 直接读 Redis 并清理 |
 | 操作日志 | ✅ G-01、G-02 | — | — | ✅ 落库断言 | ✅ 10 秒轮询 |
 
 明确未覆盖：并发与顺序（多人同时改同一用户）、大数据量下的分页性能、大文件导入导出、UI 层、性能与压力。

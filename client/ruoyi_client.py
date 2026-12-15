@@ -903,3 +903,69 @@ class RuoYiClient:
             headers=self.auth_headers(token),
             timeout=TIMEOUT,
         )
+
+    # ---------- 监控：缓存与服务器 ----------
+
+    @allure.step("查询 Redis 缓存概览")
+    def get_cache_info(self, token: str | None) -> requests.Response:
+        return self.session.get(
+            self._url("/monitor/cache"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("查询缓存名称列表")
+    def get_cache_names(self, token: str | None) -> requests.Response:
+        return self.session.get(
+            self._url("/monitor/cache/getNames"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("按前缀查询缓存键：{cache_name}")
+    def get_cache_keys(
+        self, token: str | None, cache_name: str
+    ) -> requests.Response:
+        return self.session.get(
+            self._url(f"/monitor/cache/getKeys/{cache_name}"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("查询缓存值：{cache_key}")
+    def get_cache_value(
+        self, token: str | None, cache_name: str, cache_key: str
+    ) -> requests.Response:
+        return self.session.get(
+            self._url(f"/monitor/cache/getValue/{cache_name}/{cache_key}"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("按前缀清理缓存：{cache_name}")
+    def clear_cache_name(
+        self, token: str | None, cache_name: str
+    ) -> requests.Response:
+        return self.session.delete(
+            self._url(f"/monitor/cache/clearCacheName/{cache_name}"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("删除单个缓存键：{cache_key}")
+    def clear_cache_key(
+        self, token: str | None, cache_key: str
+    ) -> requests.Response:
+        return self.session.delete(
+            self._url(f"/monitor/cache/clearCacheKey/{cache_key}"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("查询服务器信息")
+    def get_server_info(self, token: str | None) -> requests.Response:
+        return self.session.get(
+            self._url("/monitor/server"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
