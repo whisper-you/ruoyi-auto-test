@@ -211,6 +211,84 @@ class RuoYiClient:
             timeout=TIMEOUT,
         )
 
+    # ---------- 菜单管理 ----------
+
+    @allure.step("查询菜单列表")
+    def list_menus(self, token: str | None, **params: Any) -> requests.Response:
+        """返回平铺列表（后端不拼层级），过滤条件支持 menuName/status。"""
+        return self.session.get(
+            self._url("/system/menu/list"),
+            params=params or None,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("查询菜单详情：{menu_id}")
+    def get_menu(self, token: str | None, menu_id: int) -> requests.Response:
+        return self.session.get(
+            self._url(f"/system/menu/{menu_id}"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("查询菜单下拉树")
+    def menu_treeselect(self, token: str | None) -> requests.Response:
+        return self.session.get(
+            self._url("/system/menu/treeselect"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("查询角色菜单树：{role_id}")
+    def role_menu_treeselect(self, token: str | None, role_id: int) -> requests.Response:
+        """返回 {menus: 全量菜单树, checkedKeys: 该角色已勾选的菜单 ID}。"""
+        return self.session.get(
+            self._url(f"/system/menu/roleMenuTreeselect/{role_id}"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("新增菜单")
+    def create_menu(self, token: str | None, payload: dict[str, Any]) -> requests.Response:
+        return self.session.post(
+            self._url("/system/menu"),
+            json=payload,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("修改菜单")
+    def update_menu(self, token: str | None, payload: dict[str, Any]) -> requests.Response:
+        return self.session.put(
+            self._url("/system/menu"),
+            json=payload,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("删除菜单：{menu_id}")
+    def delete_menu(self, token: str | None, menu_id: str) -> requests.Response:
+        return self.session.delete(
+            self._url(f"/system/menu/{menu_id}"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("保存菜单排序")
+    def update_menu_sort(
+        self, token: str | None, menu_ids: list[int], order_nums: list[int]
+    ) -> requests.Response:
+        """接口收的是逗号分隔的两串 ID，不是数组。"""
+        return self.session.put(
+            self._url("/system/menu/updateSort"),
+            json={
+                "menuIds": ",".join(str(i) for i in menu_ids),
+                "orderNums": ",".join(str(n) for n in order_nums),
+            },
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
     @allure.step("查询字典数据：{dict_type}")
     def dict_data(self, token: str | None, dict_type: str) -> requests.Response:
         return self.session.get(
