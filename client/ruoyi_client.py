@@ -817,3 +817,89 @@ class RuoYiClient:
             timeout=TIMEOUT,
         )
 
+
+    # ---------- 定时任务 ----------
+
+    @allure.step("查询定时任务列表")
+    def list_jobs(self, token: str | None, **params: Any) -> requests.Response:
+        return self.session.get(
+            self._url("/monitor/job/list"),
+            params=params or None,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("查询定时任务详情：{job_id}")
+    def get_job(self, token: str | None, job_id: int) -> requests.Response:
+        return self.session.get(
+            self._url(f"/monitor/job/{job_id}"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("新增定时任务")
+    def create_job(self, token: str | None, payload: dict[str, Any]) -> requests.Response:
+        return self.session.post(
+            self._url("/monitor/job"),
+            json=payload,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("修改定时任务")
+    def update_job(self, token: str | None, payload: dict[str, Any]) -> requests.Response:
+        return self.session.put(
+            self._url("/monitor/job"),
+            json=payload,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("删除定时任务：{job_ids}")
+    def delete_jobs(self, token: str | None, job_ids: str) -> requests.Response:
+        """sys_job 物理删除，调度器里对应的 job/trigger 也会被移除。"""
+        return self.session.delete(
+            self._url(f"/monitor/job/{job_ids}"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("修改定时任务状态：{job_id} -> {status}")
+    def change_job_status(
+        self, token: str | None, job_id: int, status: str
+    ) -> requests.Response:
+        return self.session.put(
+            self._url("/monitor/job/changeStatus"),
+            json={"jobId": job_id, "status": status},
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("立即执行一次：{job_id}")
+    def run_job(
+        self, token: str | None, job_id: int, job_group: str = "DEFAULT"
+    ) -> requests.Response:
+        """暂停中的任务也能手动触发，执行结果异步写 sys_job_log。"""
+        return self.session.put(
+            self._url("/monitor/job/run"),
+            json={"jobId": job_id, "jobGroup": job_group},
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("查询调度日志")
+    def list_job_logs(self, token: str | None, **params: Any) -> requests.Response:
+        return self.session.get(
+            self._url("/monitor/jobLog/list"),
+            params=params or None,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("删除调度日志：{log_ids}")
+    def delete_job_logs(self, token: str | None, log_ids: str) -> requests.Response:
+        return self.session.delete(
+            self._url(f"/monitor/jobLog/{log_ids}"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )

@@ -3,7 +3,7 @@
 [![api-test](https://github.com/whisper-you/ruoyi-auto-test/actions/workflows/test.yml/badge.svg)](https://github.com/whisper-you/ruoyi-auto-test/actions/workflows/test.yml)
 [![Allure 报告](https://img.shields.io/badge/Allure-在线报告-brightgreen)](https://whisper-you.github.io/ruoyi-auto-test/)
 
-基于 **RuoYi-Vue（若依）真实系统** 的接口自动化测试项目：pytest + requests + PyMySQL + Redis + Allure，共 128 条用例。
+基于 **RuoYi-Vue（若依）真实系统** 的接口自动化测试项目：pytest + requests + PyMySQL + Redis + Allure，共 139 条用例。
 
 与常见的「公开 Demo 站点」不同，被测系统是本地完整部署的若依 3.9.3（Spring Boot 3 + MySQL 8 + Redis 7），因此测试不仅能断言接口返回，还能直连数据库和缓存验证数据一致性。
 
@@ -45,6 +45,7 @@ ruoyi-auto-test/
 │   ├── test_routers.py         # getRouters 路由树按角色裁剪（3 条）
 │   ├── test_post_crud.py       # 岗位增改查、唯一约束、删除保护（7 条）
 │   ├── test_notice.py          # 公告增改删、标题校验、已读标记（8 条）
+│   ├── test_job.py             # 定时任务增改删、启停、执行与调度日志（11 条）
 │   ├── test_system_query.py    # 角色/部门/字典/参数（4 条）
 │   └── test_oper_log.py        # 操作日志异步落库（2 条）
 ├── scripts/
@@ -110,7 +111,7 @@ pytest -m login     # 登录认证与登录安全
 pytest -m permission # 权限边界与路由树
 pytest -m validation # 入参校验与分页边界
 pytest -m user      # 用户管理、导入导出、个人中心
-pytest -m system    # 菜单/角色/部门/岗位/公告 CRUD、字典/参数
+pytest -m system    # 菜单/角色/部门/岗位/公告、字典/参数、定时任务
 pytest -m log       # 操作日志、登录日志
 pytest -m api       # 全部接口用例
 ```
@@ -142,8 +143,9 @@ pytest -m api       # 全部接口用例
 - **路由树**：`getRouters` 只返回目录和菜单，且父目录未授权时子菜单不会挂上去；用「目录 + 用户管理」的角色验证路由只含用户管理，无菜单权限的角色拿到空数组。
 - **岗位管理**：岗位名称/编码分别唯一；`sys_post` 没有 `del_flag`，删除是物理删除，被用户引用时返回「已分配,不能删除」，删掉用户解绑后才能删。`optionselect` 没有权限注解，登录即可读全量岗位（F-12，用例按现状断言）。
 - **通知公告**：公告是物理删除，服务端会级联清理 `sys_notice_read` 已读记录；`markRead` 走 `insert ignore`，重复标记不报错也不重复。`listTop` 只返回最近 5 条正常公告并带 `isRead`/`unreadCount`，用例验证标记前后未读数减 1；标题有 `@Xss @NotBlank @Size(50)` 三条校验，类型/状态/正文不校验。详情接口没有权限注解，任意登录用户可按 ID 读取（F-13，用例按现状断言）。
+- **定时任务**：新增任务时后端强制写成暂停（提交 `status=0` 不生效），暂停中的任务仍可手动 `run`，执行结果异步写 `sys_job_log`（表里只有任务名，按 `job_log_id` 水位轮询）。调用目标只能指向 `com.ruoyi.quartz.task` 下的 bean，用例覆盖 `rmi/ldap/http`、违规包和白名单外的 bean 四种拒绝分支；删除任务会同步移除调度器里的 job，再执行返回「任务不存在或已过期」。控制器缺 `@Valid`，`@NotBlank/@Size` 都没有生效，空任务名也能入库（F-14，用例按现状断言并清理脏数据）。
 - **导入导出**：不手写 Excel，先下载 `/importTemplate` 官方模板、按表头名填一行再上传；导入后的账号用 `sys_config` 里的初始密码真实登录一次，重复账号在未勾选覆盖时整批失败，勾选后昵称被覆盖。导出按用户名过滤后解析 xlsx，断言数据与库中一致；另用只读角色验证导出按钮权限返回 403。
 - **报告趋势**：CI 用 `actions/cache` 在运行之间传递 `allure-report/history`，生成报告前回填到 `allure-results/history`，Pages 上就能看到通过率趋势和历史对比；首次运行没有历史时自动按基线处理，不会报错。
 - **日志断言可定位**：按 `oper_id` 水位 + 本次 `userName` 匹配异步日志，历史记录不会再让用例假绿。
-- **数据零残留**：`user_factory` / `role_factory` / `dept_factory` / `post_factory` / `notice_factory` 创建的数据在 teardown 中接口删除 + SQL 物理删除，关联表（含 `sys_notice_read`）一并清理；账号清理还会按 userName 删掉残留的 `login_tokens:*`（导入账号同样处理），避免已删用户的会话继续出现在在线用户列表里。
+- **数据零残留**：`user_factory` / `role_factory` / `dept_factory` / `post_factory` / `notice_factory` / `job_factory` 创建的数据在 teardown 中接口删除 + SQL 物理删除，关联表（含 `sys_notice_read`、`sys_job_log`）一并清理；账号清理还会按 userName 删掉残留的 `login_tokens:*`（导入账号同样处理），避免已删用户的会话继续出现在在线用户列表里。
 - **三层断言**：接口契约 → 数据库 → 缓存，见 [TEST_DESIGN.md](TEST_DESIGN.md)。

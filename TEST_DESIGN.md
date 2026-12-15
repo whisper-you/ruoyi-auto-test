@@ -36,9 +36,10 @@
 | 登录用户路由 | `/getRouters` | 按角色菜单裁剪的路由树 |
 | 岗位管理 | `/system/post` | 岗位增改查、名称/编码唯一、删除保护与物理删除、下拉接口 |
 | 通知公告 | `/system/notice` | 公告增改查删、标题校验、已读标记、已读用户列表、详情接口权限 |
+| 定时任务 | `/monitor/job`、`/monitor/jobLog` | 任务增改查删、cron 与调用目标校验、启停、立即执行、调度日志 |
 | 操作日志 | `/monitor/operlog` | 异步日志落库验证 |
 
-不在本期范围：通用文件上传（`/common/upload`）、代码生成、定时任务，以及性能与安全渗透测试。
+不在本期范围：通用文件上传（`/common/upload`）、代码生成，以及性能与安全渗透测试。
 
 ## 3. 风险与优先级
 
@@ -65,6 +66,8 @@
 | P2 | 岗位下拉接口权限 | `optionselect` 没有权限注解，任意登录用户可读取全部岗位；是有意开放还是遗漏需要确认 |
 | P2 | 公告详情接口免权限读取 | `GET /system/notice/{id}` 没有 `@PreAuthorize`，任意登录用户可按 ID 读公告内容（F-13） |
 | P2 | 公告已读记录一致性 | 公告删除后已读记录若不级联清理，`sys_notice_read` 会残留指向已删公告；已读计数也会对不上 |
+| P1 | 定时任务调用目标 | 任务执行等于在服务端调用任意 bean 方法，白名单一旦失效就是代码执行入口；执行失败只落调度日志，没有告警 |
+| P2 | 定时任务入参校验 | 控制器缺 `@Valid`，空任务名也能入库；名称超长直接落库报错并返回通用「数据处理失败」（F-14） |
 | P1 | 导入覆盖已有账号 | `updateSupport` 打开时按用户名覆盖资料，误开会改掉线上账号；新账号初始密码取自配置，泄露即批量弱口令 |
 | P1 | 操作日志落库 | 异步写入，失败时接口仍然返回成功，最容易静默漏记 |
 | P1 | 入参校验与分页边界 | 校验缺失会产生脏数据；pageSize 无上限可一次拉全表 |
@@ -79,7 +82,7 @@
 3. **缓存断言**：从 Redis 读取 `captcha_codes:<uuid>` 实现自动登录，测试无需识别图片；读取 `pwd_err_cnt:<user>` 验证失败计数与锁定 TTL。
 4. **权限与安全语义**：区分认证（401，没带 token）与授权（403，登录了但没权限）；单独验证 token 生命周期（登出即失效、伪造 token 401）；再用 `dataScope` 验证横向数据边界（有查询权限但只能看授权部门，且不能按 ID 改/删/重置密码）；所有失败登录用例使用一次性账号，不拿 admin 冒险。
 
-## 5. 用例清单（128 条）
+## 5. 用例清单（139 条）
 
 | 编号 | 用例 | 模块 | 优先级 | 断言要点 |
 |---|---|---|---|---|
@@ -209,6 +212,17 @@
 | NO-06 | listTop 未读→markRead→已读 | 通知公告 | P1 | 标记前 isRead=false，标记后 true，unreadCount 减 1，`sys_notice_read` 1 条 |
 | NO-07 | markReadAll 批量标记 | 通知公告 | P2 | 两条公告都转为已读，各落 1 条已读记录 |
 | NO-08 | 已读用户列表 | 通知公告 | P2 | 按 searchValue 查到阅读人，userId/userName/nickName/deptName/readTime 正确 |
+| JOB-01 | 新增任务落库并可从列表/详情查到 | 定时任务 | P1 | 库中字段正确；提交 status=0 但入库为 1（强制暂停）；详情 nextValidTime 非空 |
+| JOB-02 | 缺少调用目标、缺少 cron、名称超长 | 定时任务 | P2 | 均 500 且不落库；缺目标报底层 `Cannot load from object array`，缺 cron 报 `cronExpression cannot be null`，超长报「数据处理失败」 |
+| JOB-03 | 非法 cron 表达式 | 定时任务 | P1 | 500「Cron表达式不正确」，不落库 |
+| JOB-04 | 任务名称为空也能新增 | 定时任务 | P2 | 200 且库中 job_name=''（@NotBlank 未生效，F-14），用例删除脏数据 |
+| JOB-05 | 调用目标安全校验 | 定时任务 | P1 | rmi/ldap/http、`org.springframework` 违规包、白名单外 bean 五类均 500 且不落库 |
+| JOB-06 | 修改任务 | 定时任务 | P2 | 名称/cron/调用目标/并发策略/备注落库，详情一致 |
+| JOB-07 | 启停切换 | 定时任务 | P1 | changeStatus 0/1 与库中 status 同步 |
+| JOB-08 | 立即执行一次 | 定时任务 | P1 | 暂停任务也可 run；10 秒内 `sys_job_log` 出现 job_id 水位后的记录，status=0、message 含耗时；任务状态不变 |
+| JOB-09 | 删除任务 | 定时任务 | P1 | 库中删除；再 run 返回 500「任务不存在或已过期」 |
+| JOB-10 | 调度日志查询与删除 | 定时任务 | P2 | 按 jobName 查到刚产生的日志；按 jobLogId 删除后库中为 0 |
+| JOB-11 | 任务权限 | 定时任务 | P1 | list/get/add/edit/remove/changeStatus/run/日志 全部 403 |
 | G-01 | 操作日志落库 | 日志 | P1 | sys_oper_log 最新记录 business_type=1、status=0、oper_name=admin |
 | G-02 | 日志接口可查 | 日志 | P2 | 列表包含「用户管理」 |
 
@@ -249,13 +263,18 @@
 - `sys_notice.notice_content` 是 longblob，PyMySQL 读出来是 bytes，用例解码后再比较；接口 JSON 里仍是字符串。
 - 公告标题有 `@Xss @NotBlank @Size(50)` 校验，但 `noticeType`/`status`/`noticeContent` 没有校验；NO-04 只断言标题三条文案，不假设其他字段会被拦。
 - `GET /system/notice/{id}` 没有权限注解，任意登录用户都能按 ID 读公告（F-13）；NO-05 把「增删改 403、详情 200」一起断言。
+- 定时任务的 cron 定在凌晨 3 点，跑测试期间不会被调度器自己触发，日志只来自手动 `run`；新增接口固定把 `status` 写成 1（暂停），提交的 0 不生效，但暂停中的任务仍能手动执行。
+- `sys_job_log` 没有 `job_id`，只能按 `jobName` 匹配；执行是异步的，用例按 `job_log_id` 水位轮询 10 秒，避免把历史日志当成本次结果。
+- 调用目标白名单只允许 `com.ruoyi.quartz.task` 下的 bean（`ryTask`）；用例用 `rmi:`/`ldap:`/`http:`、`org.springframework` 包和 `sysUserServiceImpl` 分别命中四个拒绝分支，并确认不落库。
+- 定时任务控制器缺 `@Valid`，`SysJob` 上的 `@NotBlank`/`@Size` 都不生效：空任务名会以 `''` 入库（F-14），名称超长则触发数据库报错并返回通用文案；用例按现状断言并主动删掉空名任务。
+- `job_factory` 的 teardown 先调删除接口（同时移除调度器里的 job），再 SQL 清 `sys_job` 与 `sys_job_log`，避免 quartz 里留下拿不到任务行的 jobKey。
 - 导入用例不手写 Excel：先调 `/importTemplate` 下载官方模板，再按表头名定位列追加一行上传，模板列变了用例会跟着变。导入产生的账号不经过 `user_factory`，由 `imported_users` 登记后物理删除。- 导入新账号的初始密码不写死，从 `sys_config` 的 `sys.user.initPassword` 读出再登录，换配置不会误红。
 - 导出用 `userName` 精确过滤后解析 xlsx，按表头名取列而不是按下标，避免列顺序调整后断言错位；若依导出的工作簿没有默认样式，openpyxl 会告警，已在模块级忽略。
 
 ## 7. 已知限制
 
 - 依赖本机若依环境（Docker 的 MySQL/Redis + 后端 jar）；CI 中通过 GitHub Actions services + 源码构建复现。
-- CI 已在 GitHub Actions 跑通 120 条用例（commit `6652905`，run 49577218557，`api` 与 `deploy` 均成功）；通知公告批次的 8 条待下次推送验证。
+- CI 已在 GitHub Actions 跑通 128 条用例（commit `386d108`，run 49580067199，`api` 与 `deploy` 均成功）；定时任务批次的 11 条待下次推送验证。
 - 操作日志是异步写入，用例按 `oper_id` 水位 + 本次 `userName` 轮询 10 秒，不再被历史日志假绿。
 - `/system/config/configKey/{key}` 把配置值放在 `msg` 字段（Java 方法重载 `success(String)` 导致），断言按实际契约写，不按「想当然」的 `data` 写。
 - 部分断言依赖默认种子数据（admin、若依科技、sys_normal_disable），换库或改种子后会红，属预期。
@@ -265,6 +284,7 @@
 - 登录日志的 `clean` 用例会清空 `sys_logininfor`，这是接口本身的语义；本机跑完全量后只保留本次运行产生的登录记录，历史登录日志会被清掉。
 - `/system/post/optionselect` 没有权限校验（F-12），用例按现状断言；若后续补上权限，PO-07 会变红，需要同步调整。
 - `/system/notice/listTop` 的 `unreadCount` 只统计它返回的最近 5 条正常公告，不是全库未读数；用例按这个口径断言，避免把它当成全局未读计数。
+- 定时任务只验证手动 `run` 后异步落库的调度日志，不等 cron 自然触发；用例创建的任务 cron 都在凌晨，跑测试期间不会自己执行。
 
 ## 8. 覆盖矩阵
 
@@ -291,6 +311,7 @@
 | 登录用户路由 | ✅ RT-01 ~ RT-03 | — | ✅ 按角色菜单裁剪 | — | — |
 | 岗位管理 | ✅ PO-01 ~ PO-05 | ✅ PO-02、PO-06 | ✅ PO-07（403，下拉例外） | ✅ 落库、唯一约束、物理删除 | — |
 | 通知公告 | ✅ NO-01、NO-02、NO-06 ~ NO-08 | ✅ NO-04 | ✅ NO-05（增删改 403，详情 200） | ✅ 落库、物理删除、已读记录级联 | ✅ 已读标记与未读计数 |
+| 定时任务 | ✅ JOB-01、JOB-06 ~ JOB-10 | ✅ JOB-02 ~ JOB-05 | ✅ JOB-11（403） | ✅ 落库、强制暂停、物理删除、调度器同步 | ✅ 执行异步落调度日志 |
 | 操作日志 | ✅ G-01、G-02 | — | — | ✅ 落库断言 | ✅ 10 秒轮询 |
 
 明确未覆盖：并发与顺序（多人同时改同一用户）、大数据量下的分页性能、大文件导入导出、UI 层、性能与压力。
@@ -312,6 +333,7 @@
 | F-11 | 中 | 本人改密不撤销其他已登录会话：改密后旧 token 仍能通过鉴权，账号泄露后改密无法把攻击者踢下线；与 F-09（删用户不清 token）同源 | PR-06：两个 token 登录后，A 改密成功，B 调 `/getInfo` 仍为 200；`SysProfileController.updatePwd` 只对当前 `LoginUser` 调 `setLoginUser`，没有清理该用户的其他 token |
 | F-12 | 低 | `/system/post/optionselect` 没有 `@PreAuthorize`，任意登录用户都能读取全部岗位名称/编码，对只有用户查看权限的角色也开放 | PO-07：无岗位权限的 `restricted_token` 调 list/create 均 403，optionselect 返回 200 且带全量岗位 |
 | F-13 | 低 | `GET /system/notice/{id}` 没有 `@PreAuthorize`，任意登录用户都能按 ID 读取公告标题和正文，与列表/增删改的权限控制不一致 | NO-05：无公告权限的 `restricted_token` 调 list/create/update/remove 均 403，getInfo 返回 200 且带公告内容 |
+| F-14 | 低 | 定时任务控制器的 `add`/`edit` 缺 `@Valid`，`SysJob` 上的 `@NotBlank`/`@Size` 全部不生效：空任务名能以 `''` 入库，名称超长时才在数据库层报错并返回通用「数据处理失败」；缺 cron/调用目标时抛的是底层异常文案 | JOB-02、JOB-04：空名新增返回 200 且 `job_name=''`；缺 cron 返回 `cronExpression cannot be null`；缺目标返回 `Cannot load from object array ...`；65 字名称返回「数据处理失败，请联系管理员」 |
 
 处理建议：
 
@@ -328,3 +350,4 @@
 - F-11：改密时同步清理该用户的其他登录 token（同 F-09，需要 userId→token 索引），或提供「退出所有设备」；当前只能由管理员到在线用户页逐个强制下线。
 - F-12：确认 `optionselect` 是否是刻意开放给用户表单；若不需要，补 `system:post:list` 或单独权限，并给只有用户管理权限的角色显式授权岗位下拉。
 - F-13：确认公告详情是否应当对无 `system:notice:list` 权限的用户开放（前台公告展示可能需要读权限）；若不需要，补 `@PreAuthorize("@ss.hasPermi('system:notice:query')")`，或单独提供一个只读接口给前台使用。
+- F-14：给 `add`/`edit` 的 `@RequestBody` 加 `@Valid`，让 `@NotBlank`/`@Size` 生效；`misfirePolicy`/`concurrent`/`status` 也可补 `@Pattern` 约束；全局异常处理避免把 `StringUtils.split(null)` 这类底层异常原文回显。

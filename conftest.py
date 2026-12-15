@@ -157,6 +157,27 @@ def notice_payload(**overrides: Any) -> dict[str, Any]:
     return payload
 
 
+def job_payload(**overrides: Any) -> dict[str, Any]:
+    """一份合法的定时任务。
+
+    cron 定在凌晨 3 点，跑测试期间不会被调度器自己触发，日志只来自手动 run；
+    实际入库的 status 由后端强制写成 1（暂停），与这里提交的 0 无关。
+    """
+    suffix = uuid.uuid4().hex[:6]
+    payload = {
+        "jobName": f"自动化任务_{suffix}",
+        "jobGroup": "DEFAULT",
+        "invokeTarget": "ryTask.ryNoParams()",
+        "cronExpression": "0 0 3 * * ?",
+        "misfirePolicy": "3",
+        "concurrent": "1",
+        "status": "0",
+        "remark": "pytest 自动创建",
+    }
+    payload.update(overrides)
+    return payload
+
+
 def _drop_login_tokens(redis_client: redis.Redis, user_name: str) -> None:
     """删掉该用户名残留的 login_tokens:<uuid>。
 
@@ -264,6 +285,37 @@ def notice_factory(client: RuoYiClient, token: str, db: MySQLClient):
         try:
             db.execute("delete from sys_notice_read where notice_id = %s", (notice_id,))
             db.execute("delete from sys_notice where notice_id = %s", (notice_id,))
+        except Exception:
+            pass
+
+
+@pytest.fixture
+def job_factory(client: RuoYiClient, token: str, db: MySQLClient):
+    """创建定时任务，用例结束后先清调度日志再物理删除任务。"""
+    created: list[tuple[int, str]] = []
+
+    def create(**overrides: Any) -> dict[str, Any]:
+        payload = job_payload(**overrides)
+        resp = client.create_job(token, payload)
+        body = resp.json()
+        assert body.get("code") == 200, f"创建定时任务失败：{resp.text}"
+        row = db.query_one(
+            "select job_id from sys_job where job_name = %s", (payload["jobName"],)
+        )
+        assert row, "接口返回成功但库里查不到定时任务"
+        created.append((row["job_id"], payload["jobName"]))
+        return {**payload, "jobId": row["job_id"]}
+
+    yield create
+
+    for job_id, job_name in created:
+        try:
+            client.delete_jobs(token, str(job_id))
+        except Exception:
+            pass
+        try:
+            db.execute("delete from sys_job_log where job_name = %s", (job_name,))
+            db.execute("delete from sys_job where job_id = %s", (job_id,))
         except Exception:
             pass
 
