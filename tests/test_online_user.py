@@ -3,11 +3,20 @@
 强制下线删除 Redis 的 `login_tokens:<tokenId>`，是 F-09（删用户不清 token）
 目前唯一的即时补救手段，所以单独验证：下线后旧 JWT 立即 401。
 """
+import os
+
 import allure
 import pytest
 
 pytestmark = [
     pytest.mark.api,
+    # 在线列表读的是全局登录快照：并行 worker 同时登录/强制下线时，
+    # /monitor/online/list 会在 keys() 和 getCacheObject 之间拿到已删除的
+    # 会话并抛 NPE（F-23）。串行（CI 的跑法）覆盖，并行模式跳过。
+    pytest.mark.skipif(
+        bool(os.environ.get("PYTEST_XDIST_WORKER")),
+        reason="依赖全局会话快照，与并行登录冲突（F-23），-n 下跳过",
+    ),
     allure.epic("若依系统管理"),
     allure.feature("在线用户"),
 ]

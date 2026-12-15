@@ -137,6 +137,67 @@ def uploaded_files():
             pass
 
 
+RESIDUE_QUERIES = {
+    "用户": r"select count(*) as c from sys_user where user_name like 'auto\_%'",
+    "角色": r"select count(*) as c from sys_role where role_key like 'auto\_%'",
+    "部门": r"select count(*) as c from sys_dept where dept_name like '测试部门\_%'",
+    "岗位": r"select count(*) as c from sys_post where post_code like 'auto\_%'",
+    "公告": "select count(*) as c from sys_notice where notice_title like '自动化%'",
+    "定时任务": "select count(*) as c from sys_job where job_name like '自动化%'",
+    "调度日志": "select count(*) as c from sys_job_log where job_name like '自动化%'",
+    "字典类型": r"select count(*) as c from sys_dict_type where dict_type like 'auto\_%'",
+    "参数": r"select count(*) as c from sys_config where config_key like 'auto\_%'",
+    "生成配置": r"select count(*) as c from gen_table where table_name like 'auto\_%'",
+    "临时业务表": (
+        "select count(*) as c from information_schema.tables "
+        r"where table_schema = database() and table_name like 'auto\_%'"
+    ),
+}
+
+
+def collect_residue() -> list[str]:
+    """按前缀扫描工厂产物，返回尚未清理的条目（空列表代表干净）。"""
+    conn = MySQLClient(MYSQL_HOST, MYSQL_PORT, MYSQL_USER, MYSQL_PASSWORD, MYSQL_DATABASE)
+    try:
+        leftovers = []
+        for name, sql in RESIDUE_QUERIES.items():
+            count = conn.query_one(sql)["c"]
+            if count:
+                leftovers.append(f"{name}={count}")
+    finally:
+        conn.close()
+
+    upload_root = Path(UPLOAD_PROFILE)
+    if upload_root.exists():
+        files = [path for path in upload_root.rglob("auto_*") if path.is_file()]
+        if files:
+            leftovers.append(f"上传文件={len(files)}")
+    return leftovers
+
+
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    """全量跑完后兜底校验：工厂创建的数据和上传文件都必须清干净。
+
+    放在 sessionfinish 而不是 session fixture 里，是因为 xdist 每个 worker
+    都会结束自己的会话——那时别的 worker 还在建数据，会把别人的中间态
+    当成残留。这里只在主进程（没有 workerinput）跑一次。
+    """
+    if hasattr(session.config, "workerinput"):
+        return
+
+    leftovers = collect_residue()
+    if not leftovers:
+        return
+
+    message = "测试数据未清理干净：" + "，".join(leftovers)
+    reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+    if reporter is not None:
+        reporter.write_line("")
+        reporter.write_line("RESIDUE " + message, red=True)
+    # 脏数据也算失败，避免 CI 绿灯掩盖问题
+    session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+
 def user_payload(**overrides: Any) -> dict[str, Any]:
     """一份合法的用户数据；账号带随机后缀，避免和历史数据撞车。
 

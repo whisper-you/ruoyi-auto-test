@@ -3,7 +3,7 @@
 [![api-test](https://github.com/whisper-you/ruoyi-auto-test/actions/workflows/test.yml/badge.svg)](https://github.com/whisper-you/ruoyi-auto-test/actions/workflows/test.yml)
 [![Allure 报告](https://img.shields.io/badge/Allure-在线报告-brightgreen)](https://whisper-you.github.io/ruoyi-auto-test/)
 
-基于 **RuoYi-Vue（若依）真实系统** 的接口自动化测试项目：pytest + requests + PyMySQL + Redis + Allure，共 172 条用例。
+基于 **RuoYi-Vue（若依）真实系统** 的接口自动化测试项目：pytest + requests + PyMySQL + Redis + Allure，共 179 条用例。
 
 与常见的「公开 Demo 站点」不同，被测系统是本地完整部署的若依 3.9.3（Spring Boot 3 + MySQL 8 + Redis 7），因此测试不仅能断言接口返回，还能直连数据库和缓存验证数据一致性。
 
@@ -12,6 +12,7 @@
 | 层 | 选型 |
 |---|---|
 | 测试框架 | pytest 9 + allure-pytest |
+| 并行执行 | pytest-xdist（本地 `-n 4` 加速，CI 仍串行） |
 | 接口调用 | requests（Session 复用连接） |
 | 数据库断言 | PyMySQL（直连 `ry-vue` 库） |
 | 缓存断言 | redis-py（读验证码、清登录失败计数） |
@@ -50,6 +51,7 @@ ruoyi-auto-test/
 │   ├── test_monitor.py         # 缓存概览/键值/清理、服务器信息（7 条）
 │   ├── test_generator.py       # 代码生成导入/配置/预览/下载/删除（11 条）
 │   ├── test_upload.py          # 通用上传/头像/资源下载（12 条）
+│   ├── test_robustness.py      # 畸形请求、重复提交、并发写（7 条，1 条 xfail）
 │   └── test_oper_log.py        # 操作日志落库/导出/删除/清空（5 条）
 ├── scripts/
 │   ├── start-env.ps1           # 一键起环境：容器 + 后端（可选前端）
@@ -121,7 +123,14 @@ pytest -m validation # 入参校验与分页边界
 pytest -m user      # 用户管理、导入导出、个人中心
 pytest -m system    # 菜单/角色/部门/岗位/公告、字典/参数、定时任务、缓存监控、代码生成、文件上传
 pytest -m log       # 操作日志、登录日志
+pytest -m robustness # 畸形请求、重复提交与并发写
 pytest -m api       # 全部接口用例
+```
+
+本地想跑快一点可以开并行（`--dist loadgroup` 已写在 `pytest.ini` 里，会互相踩日志/公告/代码生成的用例各自钉在一个 worker 上；在线用户的 3 条在并行下自动跳过）：
+
+```bash
+pytest -n 4
 ```
 
 ## 环境变量
@@ -159,5 +168,7 @@ pytest -m api       # 全部接口用例
 - **操作日志管理**：导出按 `title` 过滤后解析 xlsx，断言每行「操作模块」一致；删除按 `operId` 定位；`clean` 清空后按「旧 `oper_id` 区间为 0」断言，而不是断言全表为 0——清空动作自身也会异步写一条日志。
 - **代码生成**：现场建临时表再走 `/importTable`，验证类名/业务名/功能名和字段类型的推导；配置落在 `gen_table`/`gen_table_column`，删除只删配置、不动业务表。下载直接解析内存 zip 校验源码内容。用例同时记录三处现状：重复导入同一张表不报错，之后按表名下载 500（F-15）；导入不存在的表静默返回成功（F-16）；`/tool/gen/column/{tableId}` 缺 `@PathVariable`，恒返回空列表（F-17）。
 - **文件上传下载**：上传真的落盘——按接口返回的 `/profile/...` 找到磁盘文件比对字节，再匿名访问 `/profile/**` 确认静态资源可读；扩展名白名单、100 字符文件名、multipart 10MB 上限分别验证。头像上传后查 `sys_user.avatar` 与 `getInfo` 快照，并确认第二次上传会删掉旧头像文件。下载覆盖 `/common/download/resource` 与 `/common/download`（含 `delete=true`）；非法路径/不存在的文件按现状断言为 200 空响应（F-19）。上传的文件由 `uploaded_files` 登记后删除。
-- **数据零残留**：`user_factory` / `role_factory` / `dept_factory` / `post_factory` / `notice_factory` / `job_factory` / `gen_source` 创建的数据在 teardown 中接口删除 + SQL 物理删除，关联表（含 `sys_notice_read`、`sys_job_log`、`gen_table_column`）一并清理，临时业务表直接 drop，上传的文件按 `uploaded_files` 从磁盘删掉；账号清理还会按 userName 删掉残留的 `login_tokens:*`（导入账号同样处理），避免已删用户的会话继续出现在在线用户列表里。
+- **健壮性与并发**：畸形 JSON、错误 Content-Type、未知字段、非数字分页参数逐一验证，断言的是「返回可预期的错误体」而不是白屏；重复提交和并发写不看接口 code，直接查库——同一请求连发两次会写两条（F-20），4 个线程同时建同名账号全部成功（F-22，xfail 记录），两个请求同时改同一用户是后写覆盖。并行跑全量时还顺带暴露了两个服务端问题：`/monitor/online/list` 的 TOCTOU 空指针（F-23）和代码生成并发导入的 MySQL 死锁（F-24）。
+- **数据零残留**：`user_factory` / `role_factory` / `dept_factory` / `post_factory` / `notice_factory` / `job_factory` / `gen_source` 创建的数据在 teardown 中接口删除 + SQL 物理删除，关联表（含 `sys_notice_read`、`sys_job_log`、`gen_table_column`）一并清理，临时业务表直接 drop，上传的文件按 `uploaded_files` 从磁盘删掉；账号清理还会按 userName 删掉残留的 `login_tokens:*`（导入账号同样处理），避免已删用户的会话继续出现在在线用户列表里。整轮结束时 `pytest_sessionfinish` 再按前缀扫一遍数据库和上传目录，有残留就打印 `RESIDUE ...` 并让退出码变 1。
+- **并行执行**：`pytest -n 4` 本地约 20 秒（串行约 49 秒）。代价是共享状态会打架，所以 `pytest.ini` 设了 `--dist loadgroup`，操作/登录日志（有全局 `clean`）、公告（`unreadCount` 是全站聚合值）、代码生成（并发导入死锁）各自成组；在线用户依赖全局会话快照，`-n` 下整体跳过，串行跑法（CI）覆盖。CI 仍用串行，并行只作本地加速。
 - **三层断言**：接口契约 → 数据库 → 缓存，见 [TEST_DESIGN.md](TEST_DESIGN.md)。

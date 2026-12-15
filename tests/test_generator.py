@@ -13,6 +13,9 @@ import pytest
 pytestmark = [
     pytest.mark.api,
     pytest.mark.system,
+    # 两个 worker 同时导入业务表时，gen_table_column 的写入会撞成 MySQL 死锁
+    # （F-24）；并行模式下本文件交给同一个 worker，串行导入。
+    pytest.mark.xdist_group("generator"),
     allure.epic("若依系统管理"),
     allure.feature("代码生成"),
 ]

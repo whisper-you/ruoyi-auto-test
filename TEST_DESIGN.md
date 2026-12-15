@@ -41,6 +41,7 @@
 | 操作日志 | `/monitor/operlog` | 异步日志落库、按条件导出、按 ID 删除、清空 |
 | 代码生成 | `/tool/gen` | 导入业务表、生成配置编辑、字段/详情查询、预览与 zip 下载、删除配置、导入重复与权限 |
 | 文件上传/下载 | `/common/upload`、`/common/uploads`、`/common/download/**`、`/system/user/profile/avatar` | 单/多文件上传与落盘、扩展名/文件名/大小校验、头像更新、本地资源与通用下载 |
+| 健壮性 | 各写接口 + `/system/user`、`/system/notice` | 畸形 JSON、错误 Content-Type、未知字段、重复提交、并发写同一用户/同一账号 |
 
 不在本期范围：代码生成落盘（`genCode` 自定义路径）、超大文件的流式上传，以及性能与安全渗透测试。
 
@@ -81,6 +82,9 @@
 | P1 | 上传文件与落盘 | 上传是外部内容进入服务端的入口：白名单、文件名长度、大小上限任何一项失效都可能写入危险文件或占满磁盘；上传目录不可写时接口直接失败 |
 | P2 | 下载接口异常处理 | `/common/download` 与 `/common/download/resource` 捕获异常后只打日志、仍返回 200 空体，调用方无法区分「文件不存在/非法路径」和「空文件」 |
 | P1 | 入参校验与分页边界 | 校验缺失会产生脏数据；pageSize 无上限可一次拉全表 |
+| P2 | 重复提交与并发写 | `@RepeatSubmit` 注解在 3.9.3 里没有任何接口使用，重复提交无防护（F-20）；账号唯一性只在应用层查一次，并发新增同名账号能写进多条（F-22），后写覆盖没有版本控制 |
+| P2 | 在线用户列表并发 | 会话在 `keys()` 与 `getCacheObject` 之间过期/被强退时，`/monitor/online/list` 对 null 取属性抛 NPE 返回 500（F-23） |
+| P2 | 代码生成并发导入 | 两个并发导入同时写 `gen_table_column` 会撞 MySQL 死锁，接口回显底层异常（F-24） |
 | P2 | 角色/部门/字典/参数只读查询 | 数据面广但风险低 |
 
 ## 4. 测试策略
@@ -91,8 +95,9 @@
 2. **数据库断言**：直连 MySQL，证明数据真的落库。例如新增用户的密码必须是 BCrypt 哈希（`$2a$` 开头，不能是明文）；删除是 `del_flag='2'` 逻辑删除。
 3. **缓存断言**：从 Redis 读取 `captcha_codes:<uuid>` 实现自动登录，测试无需识别图片；读取 `pwd_err_cnt:<user>` 验证失败计数与锁定 TTL。
 4. **权限与安全语义**：区分认证（401，没带 token）与授权（403，登录了但没权限）；单独验证 token 生命周期（登出即失效、伪造 token 401）；再用 `dataScope` 验证横向数据边界（有查询权限但只能看授权部门，且不能按 ID 改/删/重置密码）；所有失败登录用例使用一次性账号，不拿 admin 冒险。
+5. **健壮性与并发**：畸形请求应返回可预期的错误体而不是 5xx 白屏；重复提交和并发写要看库里的最终行数与内容，而不是只看接口 code——本项目 F-20 ~ F-24 都是这样发现的。
 
-## 5. 用例清单（172 条）
+## 5. 用例清单（179 条）
 
 | 编号 | 用例 | 模块 | 优先级 | 断言要点 |
 |---|---|---|---|---|
@@ -268,6 +273,13 @@
 | UP-10 | 非法资源下载 | 文件上传下载 | P2 | 路径穿越与白名单外后缀都返回 200 空体（F-19） |
 | UP-11 | 通用下载并删除源文件 | 文件上传下载 | P2 | 内容一致；`delete=true` 后 download 目录下文件消失 |
 | UP-12 | 非法/不存在的下载名 | 文件上传下载 | P2 | 路径穿越与不存在的文件都返回 200 空体（F-19） |
+| RO-01 | 非法 JSON 请求体 | 健壮性 | P2 | code=500，msg 含「JSON parse error」，为框架英文原文（F-21） |
+| RO-02 | 错误的 Content-Type | 健壮性 | P2 | code=500，msg 含「is not supported」（F-21） |
+| RO-03 | 分页参数不是数字 | 健壮性 | P2 | 不报错，按默认分页返回，total 与基线一致、rows 非空 |
+| RO-04 | 请求体带未知字段 | 健壮性 | P2 | 未知字段被忽略，公告正常落库且按标题只查到 1 条 |
+| RO-05 | 相同请求连续提交两次 | 健壮性 | P2 | 两次都 200，库里 2 条，重复提交防护未生效（F-20） |
+| RO-06 | 两个请求并发改同一用户 | 健壮性 | P2 | 都返回 200，最终昵称为其中之一，后写入者生效 |
+| RO-07 | 并发新增同名账号 | 健壮性 | P2 | xfail：唯一性只在应用层检查，4 个并发请求全部成功、库里 4 条（F-22） |
 
 ## 6. 测试数据设计
 
@@ -330,17 +342,21 @@
 - 导入用例不手写 Excel：先调 `/importTemplate` 下载官方模板，再按表头名定位列追加一行上传，模板列变了用例会跟着变。导入产生的账号不经过 `user_factory`，由 `imported_users` 登记后物理删除。
 - 导入新账号的初始密码不写死，从 `sys_config` 的 `sys.user.initPassword` 读出再登录，换配置不会误红。
 - 导出用 `userName` 精确过滤后解析 xlsx，按表头名取列而不是按下标，避免列顺序调整后断言错位；若依导出的工作簿没有默认样式，openpyxl 会告警，已在模块级忽略。
+- 零残留靠两道关：各工厂的 teardown 删自己的数据，`pytest_sessionfinish` 再在主进程按前缀扫一遍（`auto_%`、`自动化%`、`测试部门_%`、`gen_table`、`auto_` 临时表、上传目录里的 `auto_*` 文件），发现残留就打印 `RESIDUE ...` 并让整轮退出码为 1。放在 sessionfinish 而不是 session fixture，是因为 xdist 每个 worker 都会结束自己的会话，那时别的 worker 还在建数据。
+- 并发用例每个线程单独建 `RuoYiClient`：`requests.Session` 不保证线程安全；线程用 `threading.Barrier` 对齐起跑，尽量把写操作压到同一瞬间。
+- 并行执行（`pytest -n 4`）用 `--dist loadgroup`（pytest.ini 里已配）；会互相踩的三个集群各自钉在一个 worker：操作/登录日志（`logs`，有全局 `clean`）、公告（`notices`，`unreadCount` 是全站聚合值）、代码生成（`generator`，并发导入会死锁）。在线用户用例在 `-n` 下整体跳过（F-23），串行跑法（CI）覆盖。
+- 分页边界用例按 `userName=<本次随机前缀>` 过滤后再断言 total，避免并行时别的 worker 增删用户把 total 从 3 变成 4。
 
 ## 7. 已知限制
 
 - 依赖本机若依环境（Docker 的 MySQL/Redis + 后端 jar）；CI 中通过 GitHub Actions services + 源码构建复现。
-- CI 最近一次成功是 149 条用例（commit `c04179c`，run 49584329531，`api` 与 `deploy` 均成功）；本地已跑通 172 条，代码生成（11 条）与文件上传下载（12 条）待下次推送验证。
+- CI 最近一次成功仍是 149 条用例（commit `c04179c`，run 49584329531，`api` 与 `deploy` 均成功）；之后又补了代码生成 11 条、文件上传下载 12 条、健壮性 7 条，本地串行已跑通 179 条（176 passed + 3 xfail），待下次推送验证。
 - 操作日志是异步写入，用例按 `oper_id` 水位 + 本次 `userName` 轮询 10 秒，不再被历史日志假绿。
 - `/system/config/configKey/{key}` 把配置值放在 `msg` 字段（Java 方法重载 `success(String)` 导致），断言按实际契约写，不按「想当然」的 `data` 写。
 - 部分断言依赖默认种子数据（admin、若依科技、sys_normal_disable），换库或改种子后会红，属预期。
 - 删除/停用用户不会撤销已签发的 token（F-09）。W-05 用 `xfail(strict=False)` 记录现状：若依日后修复会变成 XPASS，不会误红。
 - 导入导出只覆盖 xlsx 模板与单行数据，不测超大文件、多 sheet、公式单元格或 `.xls` 旧格式。
-- 头像上传未覆盖：本机 `D:/ruoyi/uploadPath` 不存在，上传会返回「上传图片异常」；CI 的 Linux 下同一配置会落到相对目录，环境行为不一致，留到文件上传专题。
+- 头像上传需要写入目录：本机用 `subst D: <目录>` 临时映射出 `D:/ruoyi/uploadPath`（重启后失效），或在启动后端时用 `--ruoyi.profile` 指向可写目录；CI 的 Linux 下同一配置落到工作区相对路径，不需要额外处理。映射不在时 UP-07/UP-08 会失败，其余用例不受影响。
 - 登录日志的 `clean` 用例会清空 `sys_logininfor`，这是接口本身的语义；本机跑完全量后只保留本次运行产生的登录记录，历史登录日志会被清掉。
 - 操作日志的 `clean` 同理，会清空 `sys_oper_log`；本机跑完全量后审计日志只保留本次运行后续产生的记录。
 - `/system/post/optionselect` 没有权限校验（F-12），用例按现状断言；若后续补上权限，PO-07 会变红，需要同步调整。
@@ -354,6 +370,9 @@
 - 文件大小只验证 11MB 被拒（multipart 上限 10MB），不测接近上限的成功上传、分级上传或流式处理。
 - `/common/download` 的正常路径由测试直接把文件放进 `profile/download/`，不依赖导出接口；导出内容在 IE-05、G-03 单独覆盖。
 - 上传/头像用例只清理自己登记的文件；上传目录里历史遗留的文件不在用例清理范围内。
+- 并行执行是本地加速手段，不作为通过标准：`pytest -n 4` 约 20 秒（串行约 49 秒），结果 173 passed + 3 skipped + 3 xfail；CI 仍用串行，避免多 worker 抢同一个 Redis/MySQL 带来的偶发红。
+- 在线用户 3 条在 `-n` 下整体跳过：该接口依赖全局会话快照，任何 worker 同时登录或强退都可能触发 F-23 的 NPE，跳过比偶发红灯更诚实。
+- 残留兜底校验只有在整轮结束、主进程里跑才准确；单独跑某个文件时也同样生效（干净时无输出，脏数据会打印 `RESIDUE` 并返回非零退出码）。
 
 ## 8. 覆盖矩阵
 
@@ -385,8 +404,9 @@
 | 操作日志 | ✅ G-01 ~ G-05 | — | — | ✅ 落库、导出内容、删除与清空 | ✅ 10 秒轮询 |
 | 代码生成 | ✅ GEN-01 ~ GEN-08 | ✅ GEN-04 必填校验、GEN-09 重复导入、GEN-10 不存在的表 | ✅ GEN-11（403） | ✅ 配置落库与删除、业务表保留 | ✅ 预览与 zip 下载内容 |
 | 文件上传下载 | ✅ UP-01、UP-02、UP-07、UP-09、UP-11 | ✅ UP-03 ~ UP-05、UP-08、UP-10、UP-12 | ✅ UP-06（401） | ✅ 落盘字节、`sys_user.avatar`、旧头像删除 | ✅ 静态资源匿名读取、下载后删除 |
+| 健壮性 | ✅ RO-04 未知字段 | ✅ RO-01 ~ RO-03、RO-05 | — | ✅ RO-06、RO-07 并发写落库结果 | ✅ 线程 + barrier 同时发起 |
 
-明确未覆盖：并发与顺序（多人同时改同一用户）、大数据量下的分页性能、大文件导入导出、UI 层、性能与压力。
+明确未覆盖：高并发压力（只做了 2~4 线程的定向并发）、多客户端顺序一致性、大数据量下的分页性能、大文件导入导出、UI 层、性能与压力测试。
 
 ## 9. 测试发现（风险清单）
 
@@ -411,6 +431,11 @@
 | F-17 | 低 | `/tool/gen/column/{tableId}` 的 `columnList(Long tableId)` 缺 `@PathVariable`，路径里的 tableId 绑定不上，恒按 null 查询返回空列表；该接口手写的 `TableDataInfo` 也没有 `code` 字段。前端未调用它，属于死接口 | GEN-03：详情接口 rows 返回 4 个字段，而 `/column/{tableId}` 的 total=0、rows=[]；RuoYi-Vue3 源码里没有该接口的调用 |
 | F-18 | 低 | 上传大小有两套限制：`application.yml` 的 `max-file-size: 10MB` 先于 `FileUploadUtils.DEFAULT_MAX_SIZE`（50MB）生效，代码里的 50MB 永远走不到；超限时抛 `MaxUploadSizeExceededException`，接口返回英文底层文案「Maximum upload size exceeded」，与业务错误文案不一致 | UP-05：11MB 文件返回 `code=500`、`msg=Maximum upload size exceeded`；10MB 以内正常落盘 |
 | F-19 | 低 | `/common/download` 与 `/common/download/resource` 捕获异常后只打日志，接口仍返回 HTTP 200 空体：非法文件名、路径穿越、文件不存在都无法与「空文件」区分，调用方拿不到失败信号 | UP-10、UP-12：`resource=/profile/../application.yml`、`.jsp`、`fileName=../../application.yml`、不存在的文件均返回 200 且 content 为空 |
+| F-20 | 中 | 重复提交防护是死代码：`@RepeatSubmit` 与 `SameUrlDataInterceptor` 都在，但 3.9.3 里没有任何控制器使用该注解，`repeat_submit:*` 永远不会写入；网络重试或双击会把业务写两遍 | 全仓 grep `@RepeatSubmit` 无使用；RO-05：同一公告新增连发两次都返回 200，库中 2 条，Redis 无 `repeat_submit:*` 键 |
+| F-21 | 低 | 畸形请求的报错是框架英文原文：非法 JSON 返回 `JSON parse error: ...`，错误 Content-Type 返回 `Content-Type 'text/plain;charset=UTF-8' is not supported`，与业务中文文案不一致，也把内部异常类型暴露给调用方 | RO-01、RO-02 实测 `code=500`，msg 为上述英文（异常来自 `HttpMessageNotReadableException` / `HttpMediaTypeNotSupportedException`） |
+| F-22 | 中 | 账号唯一性只在应用层检查，`sys_user.user_name` 没有唯一索引：并发新增同名账号全部成功，库里出现多条同名记录；`selectUserByUserName` 按名字取单条，多条时语义不清，登录与列表都可能受影响 | RO-07（xfail）：4 个线程 barrier 同时提交同一 `userName`，4 个请求全部 200，`sys_user` 4 条；`SysUserServiceImpl.checkUserNameUnique` 先查后插，无事务隔离与索引兜底 |
+| F-23 | 中 | `/monitor/online/list` 存在 TOCTOU 空指针：先 `keys('login_tokens:*')` 再逐个 `getCacheObject`，会话在这之间过期或被强退时 `LoginUser` 为 null，`user.getUser()` 直接 NPE，接口返回 500；并行跑测试时复现过 | 后端 `sys-error.log`：`NullPointerException: Cannot invoke "LoginUser.getUser()" because "user" is null`，位置 `SysUserOnlineController.list` 第 58 行；`-n 4` 下 ON-02 偶发 500 |
+| F-24 | 中 | 代码生成导入不能并发：两个请求同时 `importTable` 时，`gen_table_column` 的批量插入撞 MySQL 死锁，`importTable` 回滚并 500，响应里回显完整 SQL 与堆栈 | `-n 4` 并行时 GEN-03 失败，响应 `msg` 含 `MySQLTransactionRollbackException: Deadlock found` 与 `insert into gen_table_column` 语句 |
 
 处理建议：
 
@@ -433,3 +458,8 @@
 - F-17：给 `columnList` 补 `@PathVariable`，并改用 `getDataTable` 统一返回结构；若确认前端不用，直接删除该接口，减少攻击面。
 - F-18：把 multipart 上限与 `FileUploadUtils` 的常量对齐（或删掉代码里永远走不到的 50MB 分支），并在全局异常处理里把 `MaxUploadSizeExceededException` 转成中文业务文案（如「上传文件不能超过 10MB」）。
 - F-19：两个下载接口失败时返回明确的 `AjaxResult`（文件不存在 404、非法路径 403），只有成功时才写二进制流；前端据此提示而不是静默当成空文件。
+- F-20：给需要防重的写接口（新增/修改/导入）补 `@RepeatSubmit`，或由前端按钮防抖 + 服务端幂等键兜底；同时把 `repeat_submit:*` 的写入量纳入监控，确认拦截真的生效。
+- F-21：在全局异常处理里把 `HttpMessageNotReadableException`、`HttpMediaTypeNotSupportedException` 转成中文业务文案（如「请求体不是合法的 JSON」「不支持的 Content-Type」），不要回显框架原文。
+- F-22：给 `sys_user.user_name` 加唯一索引（若保留逻辑删除，可用 `(user_name, del_flag)` 组合索引并在删除时改写 `user_name` 加后缀）；`checkUserNameUnique` 只作为友好提示，唯一性必须由数据库兜底。
+- F-23：`list` 里对 `user == null` 直接 `continue`，`selectOnlineByIpaddr`/`selectOnlineByInfo` 也要能接受 null；页面加载时总会有人掉线，这个空指针是必然事件而不是偶发。
+- F-24：导入按表名加分布式锁（或 `gen_table` 唯一索引 + 失败重试），并把 SQL 异常转成通用文案——回显的建表语句和字段注释属于结构信息泄露。

@@ -7,6 +7,7 @@
 4. 分页边界——pageNum 为 0/负数/超界，pageSize 为 0/负数。
 """
 import math
+import uuid
 
 import allure
 import pytest
@@ -24,6 +25,18 @@ pytestmark = [
 def _count_user(db, user_name: str) -> int:
     row = db.query_one("select count(*) as c from sys_user where user_name = %s", (user_name,))
     return row["c"]
+
+
+def _owned_users(user_factory) -> str:
+    """建两个同前缀账号，把分页断言限定在本次数据上，返回该前缀。
+
+    对全表断言 total 会和并行 worker 的新增/删除打架（-n 4 时会偶发
+    total 从 3 变 4）；按 userName 过滤后 total 恒为 2，分页语义才可复现。
+    """
+    prefix = f"auto_pg{uuid.uuid4().hex[:6]}"
+    for index in (1, 2):
+        user_factory(userName=f"{prefix}_{index}")
+    return prefix
 
 
 @allure.title("邮箱格式非法被拒绝，不落库")
@@ -105,10 +118,11 @@ def test_missing_password_rejected(client, token, db):
 
 
 @allure.title("pageNum 为 0 或负数时按第一页返回")
-def test_page_num_zero_or_negative_falls_back_to_first_page(client, token):
-    first = client.list_users(token, pageNum=1, pageSize=5).json()
+def test_page_num_zero_or_negative_falls_back_to_first_page(client, token, user_factory):
+    prefix = _owned_users(user_factory)
+    first = client.list_users(token, pageNum=1, pageSize=5, userName=prefix).json()
     for page_num in (0, -1):
-        body = client.list_users(token, pageNum=page_num, pageSize=5).json()
+        body = client.list_users(token, pageNum=page_num, pageSize=5, userName=prefix).json()
         assert body["code"] == 200
         assert body["total"] == first["total"]
         assert [row["userId"] for row in body["rows"]] == [
@@ -117,21 +131,23 @@ def test_page_num_zero_or_negative_falls_back_to_first_page(client, token):
 
 
 @allure.title("pageNum 超出总页数时按最后一页返回")
-def test_page_num_beyond_last_returns_last_page(client, token):
-    first = client.list_users(token, pageNum=1, pageSize=5).json()
+def test_page_num_beyond_last_returns_last_page(client, token, user_factory):
+    prefix = _owned_users(user_factory)
+    first = client.list_users(token, pageNum=1, pageSize=5, userName=prefix).json()
     last_page = max(1, math.ceil(first["total"] / 5))
-    last = client.list_users(token, pageNum=last_page, pageSize=5).json()
-    body = client.list_users(token, pageNum=99999, pageSize=5).json()
+    last = client.list_users(token, pageNum=last_page, pageSize=5, userName=prefix).json()
+    body = client.list_users(token, pageNum=99999, pageSize=5, userName=prefix).json()
     assert body["code"] == 200
     assert body["total"] == first["total"]
     assert [row["userId"] for row in body["rows"]] == [row["userId"] for row in last["rows"]]
 
 
 @allure.title("pageSize 为 0 或负数时返回空行，total 不受影响")
-def test_page_size_zero_or_negative_returns_empty_rows(client, token):
-    baseline = client.list_users(token, pageNum=1, pageSize=10).json()
+def test_page_size_zero_or_negative_returns_empty_rows(client, token, user_factory):
+    prefix = _owned_users(user_factory)
+    baseline = client.list_users(token, pageNum=1, pageSize=10, userName=prefix).json()
     for page_size in (0, -1):
-        body = client.list_users(token, pageNum=1, pageSize=page_size).json()
+        body = client.list_users(token, pageNum=1, pageSize=page_size, userName=prefix).json()
         assert body["code"] == 200
         assert body["total"] == baseline["total"]
         assert body["rows"] == []

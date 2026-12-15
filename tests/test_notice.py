@@ -11,6 +11,9 @@ from conftest import notice_payload
 pytestmark = [
     pytest.mark.api,
     pytest.mark.system,
+    # unreadCount 是全站公告的聚合值，并行 worker 增删公告会让它抖动；
+    # 造公告的用例（本文件 + test_robustness.py）统一交给一个 worker。
+    pytest.mark.xdist_group("notices"),
     allure.epic("若依系统管理"),
     allure.feature("通知公告"),
 ]

@@ -14,6 +14,9 @@ from openpyxl import load_workbook
 pytestmark = [
     pytest.mark.api,
     pytest.mark.log,
+    # 清空/删除日志是全局操作，并行跑时会删掉别的用例正在等的记录，
+    # 所以本文件整体交给同一个 xdist worker（配合 pytest.ini 的 --dist loadgroup）。
+    pytest.mark.xdist_group("logs"),
     # 若依导出的 xlsx 不带默认样式，openpyxl 会告警，读文件不影响断言
     pytest.mark.filterwarnings("ignore:Workbook contains no default style:UserWarning"),
     allure.epic("若依系统管理"),
@@ -30,16 +33,20 @@ def _watermark(db) -> int:
 
 
 def _wait_new_user_log(db, watermark: int, user_name: str):
-    """等本次新增用户产生的新日志（oper_id 水位 + 请求参数里的 userName 双重定位）。"""
+    """等本次新增用户产生的新日志（oper_id 水位 + 请求参数里的 userName 双重定位）。
+
+    userName 必须放进 SQL：别的用例（甚至并行 worker）也在 POST /system/user，
+    只查最新一条会拿到别人那条，参数里当然找不到本次账号。
+    """
     deadline = time.time() + TIMEOUT
     while time.time() <= deadline:
         row = db.query_one(
             "select oper_id, title, business_type, status, oper_name, oper_param "
-            "from sys_oper_log where oper_id > %s and oper_url = %s "
+            "from sys_oper_log where oper_id > %s and oper_url = %s and oper_param like %s "
             "order by oper_id desc limit 1",
-            (watermark, "/system/user"),
+            (watermark, "/system/user", f"%{user_name}%"),
         )
-        if row and user_name in (row["oper_param"] or ""):
+        if row:
             return row
         time.sleep(0.5)
     return None

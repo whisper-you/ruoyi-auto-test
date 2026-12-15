@@ -1102,6 +1102,18 @@ class RuoYiClient:
             timeout=TIMEOUT,
         )
 
+    @allure.step("发送原始请求体：{path}")
+    def post_raw(
+        self, token: str | None, path: str, body: str, content_type: str
+    ) -> requests.Response:
+        """故意用错误 Content-Type / 非法 JSON 时，requests 的 json= 帮不上忙。"""
+        return self.session.post(
+            self._url(path),
+            data=body,
+            headers={**self.auth_headers(token), "Content-Type": content_type},
+            timeout=TIMEOUT,
+        )
+
     # ---------- 文件上传与下载 ----------
 
     @allure.step("上传文件：{filename}")

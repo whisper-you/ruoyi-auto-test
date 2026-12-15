@@ -11,6 +11,8 @@ import pytest
 pytestmark = [
     pytest.mark.api,
     pytest.mark.log,
+    # 登录日志和操作日志共用一张「全局清空」的坑，见 test_oper_log.py 同名标记
+    pytest.mark.xdist_group("logs"),
     allure.epic("若依系统管理"),
     allure.feature("登录日志"),
 ]
