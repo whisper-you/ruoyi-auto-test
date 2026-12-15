@@ -495,3 +495,108 @@ class RuoYiClient:
             headers=self.auth_headers(token),
             timeout=TIMEOUT,
         )
+
+    # ---------- 角色授权用户 ----------
+
+    @allure.step("查询用户已授权角色：{user_id}")
+    def get_user_auth_roles(self, token: str | None, user_id: int) -> requests.Response:
+        """返回 {user: 用户信息, roles: 全部角色（flag=true 表示已分配）}。"""
+        return self.session.get(
+            self._url(f"/system/user/authRole/{user_id}"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("查询角色已分配用户")
+    def role_allocated_users(self, token: str | None, **params: Any) -> requests.Response:
+        return self.session.get(
+            self._url("/system/role/authUser/allocatedList"),
+            params=params or None,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("查询角色未分配用户")
+    def role_unallocated_users(self, token: str | None, **params: Any) -> requests.Response:
+        return self.session.get(
+            self._url("/system/role/authUser/unallocatedList"),
+            params=params or None,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("取消授权用户")
+    def cancel_role_user(
+        self, token: str | None, user_id: int, role_id: int
+    ) -> requests.Response:
+        return self.session.put(
+            self._url("/system/role/authUser/cancel"),
+            json={"userId": user_id, "roleId": role_id},
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("批量取消授权用户")
+    def cancel_role_users(
+        self, token: str | None, role_id: int, user_ids: list[int]
+    ) -> requests.Response:
+        params = [("roleId", role_id)] + [("userIds", uid) for uid in user_ids]
+        return self.session.put(
+            self._url("/system/role/authUser/cancelAll"),
+            params=params,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("批量授权用户")
+    def assign_role_users(
+        self, token: str | None, role_id: int, user_ids: list[int]
+    ) -> requests.Response:
+        params = [("roleId", role_id)] + [("userIds", uid) for uid in user_ids]
+        return self.session.put(
+            self._url("/system/role/authUser/selectAll"),
+            params=params,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("修改角色状态")
+    def change_role_status(
+        self, token: str | None, role_id: int, status: str
+    ) -> requests.Response:
+        return self.session.put(
+            self._url("/system/role/changeStatus"),
+            json={"roleId": role_id, "status": status},
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("查询角色部门树：{role_id}")
+    def role_dept_tree(self, token: str | None, role_id: int) -> requests.Response:
+        """返回 {checkedKeys: 角色数据权限部门, depts: 全量部门树}。"""
+        return self.session.get(
+            self._url(f"/system/role/deptTree/{role_id}"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    # ---------- 在线用户 ----------
+
+    @allure.step("查询在线用户")
+    def list_online_users(self, token: str | None, **params: Any) -> requests.Response:
+        return self.session.get(
+            self._url("/monitor/online/list"),
+            params=params or None,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("强制下线：{token_id}")
+    def force_logout(self, token: str | None, token_id: str) -> requests.Response:
+        """tokenId 是 Redis login_tokens 的键后缀（UUID），不是 JWT 本身。"""
+        return self.session.delete(
+            self._url(f"/monitor/online/{token_id}"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+

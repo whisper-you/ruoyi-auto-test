@@ -10,7 +10,7 @@ import allure
 import pytest
 from openpyxl import load_workbook
 
-from conftest import ROOT_DEPT_ID, user_payload
+from conftest import ROOT_DEPT_ID, _drop_login_tokens, user_payload
 
 pytestmark = [
     pytest.mark.api,
@@ -75,6 +75,7 @@ def imported_users(db, redis_client):
                 db.execute(f"delete from {table} where user_id = %s", (row["user_id"],))
             db.execute("delete from sys_user where user_id = %s", (row["user_id"],))
         redis_client.delete(f"pwd_err_cnt:{name}")
+        _drop_login_tokens(redis_client, name)
 
 
 def _user_count(db, user_name: str) -> int:

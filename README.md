@@ -3,7 +3,7 @@
 [![api-test](https://github.com/whisper-you/ruoyi-auto-test/actions/workflows/test.yml/badge.svg)](https://github.com/whisper-you/ruoyi-auto-test/actions/workflows/test.yml)
 [![Allure 报告](https://img.shields.io/badge/Allure-在线报告-brightgreen)](https://whisper-you.github.io/ruoyi-auto-test/)
 
-基于 **RuoYi-Vue（若依）真实系统** 的接口自动化测试项目：pytest + requests + PyMySQL + Redis + Allure，共 91 条用例。
+基于 **RuoYi-Vue（若依）真实系统** 的接口自动化测试项目：pytest + requests + PyMySQL + Redis + Allure，共 99 条用例。
 
 与常见的「公开 Demo 站点」不同，被测系统是本地完整部署的若依 3.9.3（Spring Boot 3 + MySQL 8 + Redis 7），因此测试不仅能断言接口返回，还能直连数据库和缓存验证数据一致性。
 
@@ -38,6 +38,8 @@ ruoyi-auto-test/
 │   ├── test_menu_crud.py       # 菜单层级、重名/环路、删除保护、角色菜单树、排序（8 条）
 │   ├── test_import_export.py   # 导入模板、导入新增/重复/覆盖、导出内容（6 条）
 │   ├── test_dict_config.py     # 字典/参数写操作与 Redis 缓存刷新（9 条）
+│   ├── test_role_auth.py       # 角色授权用户、批量分配、停用角色权限回收（5 条）
+│   ├── test_online_user.py     # 在线会话、强制下线、监控权限（3 条）
 │   ├── test_system_query.py    # 角色/部门/字典/参数（4 条）
 │   └── test_oper_log.py        # 操作日志异步落库（2 条）
 ├── scripts/
@@ -130,8 +132,9 @@ pytest -m api       # 全部接口用例
 - **角色与部门**：角色改菜单会触发 `refreshPermissionByRoleId`，在线用户权限当场刷新（R-06 故意不重新登录）；删除保护分三种拒绝场景验证——角色已分配用户、部门有子部门、部门有用户，其中部门返回的是警告码 601 而非 500。角色删除是逻辑删除，但菜单关联会被物理清掉（F-10）。
 - **字典与参数**：不只读值，而是写完之后看 Redis——字典数据增删改会重写 `sys_dict:<type>`，停用的数据同步从缓存和 `/data/type` 消失；参数新增/改值立即写 `sys_config:<key>`；内置参数（`config_type='Y'`）删不掉；`refreshCache` 先污染缓存再刷新，确认是从库重载。字典类型下有数据时删除被拦（「已分配,不能删除」）。
 - **菜单管理**：补上权限来源本身——新增目录与子菜单后用 `treeselect` 验层级，同上级重名被拒而不同上级可同名，上级选自己或子菜单被环路校验拦下；删除保护分「有子菜单」和「已分配角色」两种，都返回 601 而非 500。角色绑定一侧用 `roleMenuTreeselect` 验证 `checkedKeys` 与 `sys_role_menu` 一致。
+- **角色授权与在线用户**：角色页的「分配用户」验证已分配/未分配列表联动、批量授权与取消、数据权限部门树回显；停用角色后重新登录，权限从 `["system:user:list"]` 变为空，启用后恢复（`changeStatus` 不刷新在线快照）。在线用户按 `login_tokens:*` 扫描，强制下线直接删 Redis 键，旧 JWT 立即 401；无 `monitor:online:*` 权限的角色两个接口都返回 403。
 - **导入导出**：不手写 Excel，先下载 `/importTemplate` 官方模板、按表头名填一行再上传；导入后的账号用 `sys_config` 里的初始密码真实登录一次，重复账号在未勾选覆盖时整批失败，勾选后昵称被覆盖。导出按用户名过滤后解析 xlsx，断言数据与库中一致；另用只读角色验证导出按钮权限返回 403。
 - **报告趋势**：CI 用 `actions/cache` 在运行之间传递 `allure-report/history`，生成报告前回填到 `allure-results/history`，Pages 上就能看到通过率趋势和历史对比；首次运行没有历史时自动按基线处理，不会报错。
 - **日志断言可定位**：按 `oper_id` 水位 + 本次 `userName` 匹配异步日志，历史记录不会再让用例假绿。
-- **数据零残留**：`user_factory` / `role_factory` / `dept_factory` 创建的账号、角色、部门在 teardown 中接口删除 + SQL 物理删除，关联表一并清理。
+- **数据零残留**：`user_factory` / `role_factory` / `dept_factory` 创建的账号、角色、部门在 teardown 中接口删除 + SQL 物理删除，关联表一并清理；账号清理还会按 userName 删掉残留的 `login_tokens:*`（导入账号同样处理），避免已删用户的会话继续出现在在线用户列表里。
 - **三层断言**：接口契约 → 数据库 → 缓存，见 [TEST_DESIGN.md](TEST_DESIGN.md)。

@@ -29,6 +29,8 @@
 | 菜单管理 | `/system/menu` | 新增层级、同上级重名、上级环路校验、删除保护、角色菜单树、排序 |
 | 导入导出 | `/system/user/importTemplate`、`/system/user/importData`、`/system/user/export` | 模板列、导入新增/重复/覆盖、导出内容与导出权限 |
 | 基础数据 | `/system/dict`、`/system/config` | 字典类型/字典数据/参数的增改删、Redis 缓存刷新、内置参数删除保护 |
+| 角色授权用户 | `/system/user/authRole`、`/system/role/authUser/**`、`/system/role/deptTree/**` | 用户已分配/未分配角色回显、批量分配与取消、数据权限部门树、停用角色后的权限回收 |
+| 在线用户 | `/monitor/online/list`、`/monitor/online/{tokenId}` | 会话列表、强制下线立即失效、监控权限 |
 | 操作日志 | `/monitor/operlog` | 异步日志落库验证 |
 
 不在本期范围：通用文件上传（`/common/upload`）、代码生成、定时任务、通知公告，以及性能与安全渗透测试。
@@ -49,6 +51,8 @@
 | P1 | 角色/部门删除保护 | 误删仍在使用的角色或部门会直接破坏现有账号的权限与归属 |
 | P1 | 菜单层级与删除保护 | 菜单是权限来源，父子环路会让树无法渲染；误删被角色引用的菜单会直接削掉线上权限 |
 | P1 | 字典/参数缓存刷新 | 接口改成功但缓存没刷新时，页面仍显示旧值，排障时极难发现；字典停用/修改直接影响所有字典下拉 |
+| P1 | 停用角色后的权限回收 | 权限在登录时按角色状态快照，停用角色不刷新在线会话；管理员以为封禁已生效，实际旧权限还能用到重登 |
+| P1 | 强制下线与会话撤销 | 这是 F-09（删用户不清 token）目前唯一即时补救手段；若 Redis 键没删或旧 JWT 仍能鉴权，应急撤销形同虚设 |
 | P1 | 导入覆盖已有账号 | `updateSupport` 打开时按用户名覆盖资料，误开会改掉线上账号；新账号初始密码取自配置，泄露即批量弱口令 |
 | P1 | 操作日志落库 | 异步写入，失败时接口仍然返回成功，最容易静默漏记 |
 | P1 | 入参校验与分页边界 | 校验缺失会产生脏数据；pageSize 无上限可一次拉全表 |
@@ -63,7 +67,7 @@
 3. **缓存断言**：从 Redis 读取 `captcha_codes:<uuid>` 实现自动登录，测试无需识别图片；读取 `pwd_err_cnt:<user>` 验证失败计数与锁定 TTL。
 4. **权限与安全语义**：区分认证（401，没带 token）与授权（403，登录了但没权限）；单独验证 token 生命周期（登出即失效、伪造 token 401）；再用 `dataScope` 验证横向数据边界（有查询权限但只能看授权部门，且不能按 ID 改/删/重置密码）；所有失败登录用例使用一次性账号，不拿 admin 冒险。
 
-## 5. 用例清单（91 条）
+## 5. 用例清单（99 条）
 
 | 编号 | 用例 | 模块 | 优先级 | 断言要点 |
 |---|---|---|---|---|
@@ -156,6 +160,14 @@
 | CF-01 | 参数增改即时刷新缓存 | 参数 | P1 | 新增后 Redis 有值；改值后 `configKey` 接口与 Redis 都是新值 |
 | CF-02 | 内置参数不能删除 | 参数 | P1 | code=500，msg 含「内置参数」「不能删除」，库中仍在 |
 | CF-03 | 刷新参数缓存从库重载 | 参数 | P2 | 先污染缓存值，调 refreshCache 后恢复为库中值 |
+| RA-01 | 用户授权角色回显 | 角色授权 | P1 | PUT authRole 后 GET 返回 user 资料；已分配角色 flag=true、未分配 flag=false；关联表 1 条 |
+| RA-02 | 已分配/未分配列表联动 | 角色授权 | P1 | 分配前未分配 total=1；分配后已分配 1、未分配 0；取消后关联为 0 |
+| RA-03 | 批量分配与批量取消 | 角色授权 | P1 | 两个用户 selectAll 后关联 2 条；cancelAll 后 0 条 |
+| RA-04 | 角色数据权限部门树回显 | 角色授权 | P2 | checkedKeys 含授权部门，deptTree 节点 label 与部门名一致 |
+| RA-05 | 停用角色后重登权限被收回 | 角色授权 | P0 | 停用后重新登录 permissions=[]；启用并重登恢复 `["system:user:list"]` |
+| ON-01 | 在线列表按用户名查到会话 | 在线用户 | P1 | userName、deptName 匹配，tokenId 非空 |
+| ON-02 | 强制下线后 token 立即失效 | 在线用户 | P0 | 强退后旧 token 请求 getInfo 返回 401，在线列表 total=0 |
+| ON-03 | 无监控权限不能查看或强退 | 在线用户 | P1 | 列表与强退均 403「没有权限」 |
 | G-01 | 操作日志落库 | 日志 | P1 | sys_oper_log 最新记录 business_type=1、status=0、oper_name=admin |
 | G-02 | 日志接口可查 | 日志 | P2 | 列表包含「用户管理」 |
 
@@ -178,13 +190,16 @@
 - 字典与参数的缓存键是 `sys_dict:<dictType>`、`sys_config:<configKey>`（前缀来自 `CacheConstants`）。字典数据增删改会重写该类型的缓存列表，`/data/type` 只返回 `status='0'` 的数据；参数新增/修改会直接写缓存，删除会清缓存。
 - 字典类型只有在「无任何字典数据（含停用）」时才允许删除，否则报「已分配,不能删除」；删除走物理删除。参数分内置（`config_type='Y'`）与自定义，内置参数接口删不掉，用例清理时只能直接 SQL 删除。
 - `DELETE /system/dict/type/refreshCache`、`DELETE /system/config/refreshCache` 是「清空 + 从库重载」，用例先把缓存键改成脏值再刷新，验证真的从库里重建。
+- 角色授权用户接口只写 `sys_user_role`，`PUT /system/user/authRole` 和 `PUT /system/role/changeStatus` 都不会像改角色菜单那样刷新在线权限；RA-05 在每次状态变化后重新登录，用 `getInfo` 的 permissions 断言回收与恢复。
+- 在线用户列表按 `login_tokens:*` 扫描，行里的 tokenId 就是 Redis 键后缀；强制下线直接删键，所以同一 JWT 再请求会 401。列表支持 userName 精确过滤，用例按用户名查自己的会话，不受其他登录残留干扰。
+- 登录态也要清：`user_factory` 的 teardown 除了删 `pwd_err_cnt`，还会扫 `login_tokens:*` 按 userName 精确删除；否则接口建的用户被删后 token 会挂到过期，并出现在在线用户列表里。导入产生的账号由 `imported_users` 清理，调用同一函数；`login_as` fixture 也会在用例结束时逐个登出。admin 自身的测试会话不主动删（无法与真实登录区分），交给 token TTL 自然过期。
 - 导入用例不手写 Excel：先调 `/importTemplate` 下载官方模板，再按表头名定位列追加一行上传，模板列变了用例会跟着变。导入产生的账号不经过 `user_factory`，由 `imported_users` 登记后物理删除。- 导入新账号的初始密码不写死，从 `sys_config` 的 `sys.user.initPassword` 读出再登录，换配置不会误红。
 - 导出用 `userName` 精确过滤后解析 xlsx，按表头名取列而不是按下标，避免列顺序调整后断言错位；若依导出的工作簿没有默认样式，openpyxl 会告警，已在模块级忽略。
 
 ## 7. 已知限制
 
 - 依赖本机若依环境（Docker 的 MySQL/Redis + 后端 jar）；CI 中通过 GitHub Actions services + 源码构建复现。
-- CI 已在 GitHub Actions 跑通 82 条用例（commit `30893cc`，run 49559247371，`api` 与 `deploy` 均成功）。
+- CI 已在 GitHub Actions 跑通 91 条用例（commit `ab23ee8`，run 49562363520，`api` 与 `deploy` 均成功）。
 - 操作日志是异步写入，用例按 `oper_id` 水位 + 本次 `userName` 轮询 10 秒，不再被历史日志假绿。
 - `/system/config/configKey/{key}` 把配置值放在 `msg` 字段（Java 方法重载 `success(String)` 导致），断言按实际契约写，不按「想当然」的 `data` 写。
 - 部分断言依赖默认种子数据（admin、若依科技、sys_normal_disable），换库或改种子后会红，属预期。
@@ -209,6 +224,8 @@
 | 导入导出 | ✅ IE-01、IE-02、IE-04、IE-05 | ✅ IE-03 重复账号 | ✅ IE-06 导出权限（403） | ✅ 导入落库、覆盖生效、导出值对库 | — |
 | 基础数据 | ✅ S-01 ~ S-04 | — | 部分：仅 admin 正向 | ✅ S-04 | — |
 | 字典与参数 | ✅ DT-01、DD-01 ~ DD-03、CF-01 | ✅ DT-02、DT-03、CF-02 | 部分：仅 admin 正向 | ✅ 类型/数据/参数落库与删除 | ✅ 缓存写入、停用、刷新与重载 |
+| 角色授权用户 | ✅ RA-01 ~ RA-04 | — | ✅ RA-05 停用角色权限回收 | ✅ `sys_user_role`、`sys_role_dept` | ✅ 登录快照，重登后生效 |
+| 在线用户 | ✅ ON-01、ON-02 | — | ✅ ON-03（403）、ON-02（强退即 401） | ✅ 删除 Redis `login_tokens` | ✅ 会话扫描与过滤 |
 | 操作日志 | ✅ G-01、G-02 | — | — | ✅ 落库断言 | ✅ 10 秒轮询 |
 
 明确未覆盖：并发与顺序（多人同时改同一用户）、大数据量下的分页性能、大文件导入导出、UI 层、性能与压力。

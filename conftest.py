@@ -130,6 +130,18 @@ def user_payload(**overrides: Any) -> dict[str, Any]:
     return payload
 
 
+def _drop_login_tokens(redis_client: redis.Redis, user_name: str) -> None:
+    """删掉该用户名残留的 login_tokens:<uuid>。
+
+    若依删除用户时不会清理 Redis 里的登录态，用例里直接调 client.login 的会话
+    会一直挂到过期；顺着原始值里的 userName 精确匹配删除，避免污染在线用户列表。
+    """
+    needle = f'"userName":"{user_name}"'
+    for key in redis_client.scan_iter("login_tokens:*"):
+        if needle in (redis_client.get(key) or ""):
+            redis_client.delete(key)
+
+
 @pytest.fixture
 def user_factory(client: RuoYiClient, token: str, db: MySQLClient, redis_client: redis.Redis):
     """通过接口创建用户，用例结束后物理删除，接口和数据库两边都不留垃圾。"""
@@ -152,6 +164,7 @@ def user_factory(client: RuoYiClient, token: str, db: MySQLClient, redis_client:
     for user_id, user_name in created:
         # 生命周期用例会故意用错密码登录，计数键也要跟着清掉
         redis_client.delete(f"pwd_err_cnt:{user_name}")
+        _drop_login_tokens(redis_client, user_name)
         try:
             client.delete_user(token, str(user_id))
         except Exception:
@@ -293,6 +306,27 @@ def _login_as(client: RuoYiClient, user: dict[str, Any]) -> str:
     body = resp.json()
     assert body.get("code") == 200 and body.get("token"), f"受限用户登录失败：{resp.text}"
     return body["token"]
+
+
+@pytest.fixture
+def login_as(client: RuoYiClient):
+    """登录并登记 token，teardown 逐个登出，避免在线用户和 login_tokens 残留。"""
+    tokens: list[str] = []
+
+    def login(user: dict[str, Any], password: str | None = None) -> str:
+        resp = client.login(user["userName"], password or user["password"])
+        body = resp.json()
+        assert body.get("code") == 200 and body.get("token"), f"登录失败：{resp.text}"
+        tokens.append(body["token"])
+        return body["token"]
+
+    yield login
+
+    for token in tokens:
+        try:
+            client.logout(token)
+        except Exception:
+            pass
 
 
 @pytest.fixture
