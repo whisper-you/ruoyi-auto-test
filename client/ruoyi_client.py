@@ -677,3 +677,58 @@ class RuoYiClient:
             timeout=TIMEOUT,
         )
 
+    # ---------- 岗位管理 ----------
+
+    @allure.step("查询岗位列表")
+    def list_posts(self, token: str | None, **params: Any) -> requests.Response:
+        return self.session.get(
+            self._url("/system/post/list"),
+            params=params or None,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("查询岗位详情：{post_id}")
+    def get_post(self, token: str | None, post_id: int) -> requests.Response:
+        return self.session.get(
+            self._url(f"/system/post/{post_id}"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("新增岗位")
+    def create_post(self, token: str | None, payload: dict[str, Any]) -> requests.Response:
+        return self.session.post(
+            self._url("/system/post"),
+            json=payload,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("修改岗位")
+    def update_post(self, token: str | None, payload: dict[str, Any]) -> requests.Response:
+        return self.session.put(
+            self._url("/system/post"),
+            json=payload,
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("删除岗位：{post_ids}")
+    def delete_posts(self, token: str | None, post_ids: str) -> requests.Response:
+        """sys_post 没有 del_flag，删除是物理删除。"""
+        return self.session.delete(
+            self._url(f"/system/post/{post_ids}"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+
+    @allure.step("查询岗位下拉列表")
+    def post_optionselect(self, token: str | None) -> requests.Response:
+        """接口没有 @PreAuthorize，登录即可访问（用户表单需要它）。"""
+        return self.session.get(
+            self._url("/system/post/optionselect"),
+            headers=self.auth_headers(token),
+            timeout=TIMEOUT,
+        )
+

@@ -130,6 +130,20 @@ def user_payload(**overrides: Any) -> dict[str, Any]:
     return payload
 
 
+def post_payload(**overrides: Any) -> dict[str, Any]:
+    """一份合法的岗位数据；名称和编码都带随机后缀，避免撞唯一约束。"""
+    suffix = uuid.uuid4().hex[:6]
+    payload = {
+        "postCode": f"auto_post_{suffix}",
+        "postName": f"自动化岗位_{suffix}",
+        "postSort": 99,
+        "status": "0",
+        "remark": "pytest 自动创建",
+    }
+    payload.update(overrides)
+    return payload
+
+
 def _drop_login_tokens(redis_client: redis.Redis, user_name: str) -> None:
     """删掉该用户名残留的 login_tokens:<uuid>。
 
@@ -173,6 +187,37 @@ def user_factory(client: RuoYiClient, token: str, db: MySQLClient, redis_client:
             db.execute("delete from sys_user_role where user_id = %s", (user_id,))
             db.execute("delete from sys_user_post where user_id = %s", (user_id,))
             db.execute("delete from sys_user where user_id = %s", (user_id,))
+        except Exception:
+            pass
+
+
+@pytest.fixture
+def post_factory(client: RuoYiClient, token: str, db: MySQLClient):
+    """创建岗位，用例结束后先解绑用户再物理删除（sys_post 没有 del_flag）。"""
+    created: list[int] = []
+
+    def create(**overrides: Any) -> dict[str, Any]:
+        payload = post_payload(**overrides)
+        resp = client.create_post(token, payload)
+        body = resp.json()
+        assert body.get("code") == 200, f"创建岗位失败：{resp.text}"
+        row = db.query_one(
+            "select post_id from sys_post where post_code = %s", (payload["postCode"],)
+        )
+        assert row, "接口返回成功但库里查不到岗位"
+        created.append(row["post_id"])
+        return {**payload, "postId": row["post_id"]}
+
+    yield create
+
+    for post_id in created:
+        try:
+            client.delete_posts(token, str(post_id))
+        except Exception:
+            pass
+        try:
+            db.execute("delete from sys_user_post where post_id = %s", (post_id,))
+            db.execute("delete from sys_post where post_id = %s", (post_id,))
         except Exception:
             pass
 

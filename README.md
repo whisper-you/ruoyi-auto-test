@@ -3,7 +3,7 @@
 [![api-test](https://github.com/whisper-you/ruoyi-auto-test/actions/workflows/test.yml/badge.svg)](https://github.com/whisper-you/ruoyi-auto-test/actions/workflows/test.yml)
 [![Allure 报告](https://img.shields.io/badge/Allure-在线报告-brightgreen)](https://whisper-you.github.io/ruoyi-auto-test/)
 
-基于 **RuoYi-Vue（若依）真实系统** 的接口自动化测试项目：pytest + requests + PyMySQL + Redis + Allure，共 113 条用例。
+基于 **RuoYi-Vue（若依）真实系统** 的接口自动化测试项目：pytest + requests + PyMySQL + Redis + Allure，共 120 条用例。
 
 与常见的「公开 Demo 站点」不同，被测系统是本地完整部署的若依 3.9.3（Spring Boot 3 + MySQL 8 + Redis 7），因此测试不仅能断言接口返回，还能直连数据库和缓存验证数据一致性。
 
@@ -43,6 +43,7 @@ ruoyi-auto-test/
 │   ├── test_profile.py         # 个人资料、本人改密与会话撤销（6 条，1 条 xfail）
 │   ├── test_login_log.py       # 登录日志落库/删除/清空、账号解锁（5 条）
 │   ├── test_routers.py         # getRouters 路由树按角色裁剪（3 条）
+│   ├── test_post_crud.py       # 岗位增改查、唯一约束、删除保护（7 条）
 │   ├── test_system_query.py    # 角色/部门/字典/参数（4 条）
 │   └── test_oper_log.py        # 操作日志异步落库（2 条）
 ├── scripts/
@@ -108,7 +109,7 @@ pytest -m login     # 登录认证与登录安全
 pytest -m permission # 权限边界与路由树
 pytest -m validation # 入参校验与分页边界
 pytest -m user      # 用户管理、导入导出、个人中心
-pytest -m system    # 菜单/角色/部门 CRUD、字典/参数
+pytest -m system    # 菜单/角色/部门/岗位 CRUD、字典/参数
 pytest -m log       # 操作日志、登录日志
 pytest -m api       # 全部接口用例
 ```
@@ -138,6 +139,7 @@ pytest -m api       # 全部接口用例
 - **角色授权与在线用户**：角色页的「分配用户」验证已分配/未分配列表联动、批量授权与取消、数据权限部门树回显；停用角色后重新登录，权限从 `["system:user:list"]` 变为空，启用后恢复（`changeStatus` 不刷新在线快照）。在线用户按 `login_tokens:*` 扫描，强制下线直接删 Redis 键，旧 JWT 立即 401；无 `monitor:online:*` 权限的角色两个接口都返回 403。
 - **个人中心与登录日志**：改资料只落昵称/邮箱/手机号/性别，账号和部门不跟着变，重复邮箱/手机号被拒；本人改密校验旧密码，改完旧密码立即失效、`pwd_update_date` 落库，但其他已登录会话仍然有效（F-11，xfail 记录）。登录日志按用户名轮询异步写入的记录，覆盖删除、清空和 `unlock` 解锁——锁定账号解锁后错误密码回到普通提示、正确密码可立即登录。
 - **路由树**：`getRouters` 只返回目录和菜单，且父目录未授权时子菜单不会挂上去；用「目录 + 用户管理」的角色验证路由只含用户管理，无菜单权限的角色拿到空数组。
+- **岗位管理**：岗位名称/编码分别唯一；`sys_post` 没有 `del_flag`，删除是物理删除，被用户引用时返回「已分配,不能删除」，删掉用户解绑后才能删。`optionselect` 没有权限注解，登录即可读全量岗位（F-12，用例按现状断言）。
 - **导入导出**：不手写 Excel，先下载 `/importTemplate` 官方模板、按表头名填一行再上传；导入后的账号用 `sys_config` 里的初始密码真实登录一次，重复账号在未勾选覆盖时整批失败，勾选后昵称被覆盖。导出按用户名过滤后解析 xlsx，断言数据与库中一致；另用只读角色验证导出按钮权限返回 403。
 - **报告趋势**：CI 用 `actions/cache` 在运行之间传递 `allure-report/history`，生成报告前回填到 `allure-results/history`，Pages 上就能看到通过率趋势和历史对比；首次运行没有历史时自动按基线处理，不会报错。
 - **日志断言可定位**：按 `oper_id` 水位 + 本次 `userName` 匹配异步日志，历史记录不会再让用例假绿。
