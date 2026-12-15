@@ -239,7 +239,7 @@
 ## 7. 已知限制
 
 - 依赖本机若依环境（Docker 的 MySQL/Redis + 后端 jar）；CI 中通过 GitHub Actions services + 源码构建复现。
-- CI 已在 GitHub Actions 跑通 91 条用例（commit `ab23ee8`，run 49562363520，`api` 与 `deploy` 均成功）。
+- CI 已在 GitHub Actions 跑通 113 条用例（commit `4439c9d`，run 49575580899，`api` 与 `deploy` 均成功）。
 - 操作日志是异步写入，用例按 `oper_id` 水位 + 本次 `userName` 轮询 10 秒，不再被历史日志假绿。
 - `/system/config/configKey/{key}` 把配置值放在 `msg` 字段（Java 方法重载 `success(String)` 导致），断言按实际契约写，不按「想当然」的 `data` 写。
 - 部分断言依赖默认种子数据（admin、若依科技、sys_normal_disable），换库或改种子后会红，属预期。
