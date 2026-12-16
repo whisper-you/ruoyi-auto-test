@@ -1,4 +1,4 @@
-# 缺陷修复验证（F-22 / F-09 / F-11）
+# 缺陷修复验证（F-01 / F-22 / F-09 / F-11）
 
 这个目录放的是对被测系统（RuoYi-Vue 3.9.3）的修复建议实现，不是测试代码，也不参与 CI 构建。用途只有一个：证明「缺陷被发现 → 修复 → 用例翻转」这条回归链路是通的。
 
@@ -6,6 +6,7 @@
 
 | 补丁 | 缺陷 | 层次 | 应用方式 |
 |---|---|---|---|
+| `F-01-common-role-least-privilege.sql` | F-01 默认「普通角色」持有 85 个菜单、含写权限 | 数据库（种子数据） | 对 `ry-vue` 执行 SQL |
 | `F-22-unique-user-name.sql` | F-22 同名账号可并发新增 | 数据库 | 对 `ry-vue` 执行 SQL |
 | `F-09-F-11-token-revocation.patch` | F-09 删除/停用不清 token、F-11 改密不撤销其他会话 | 后端代码 | 对上游源码打补丁后重新打包 |
 
@@ -28,6 +29,32 @@ Get-Content .\fixes\F-22-unique-user-name.sql -Raw | docker exec -i -e MYSQL_PWD
 ```powershell
 docker exec -e MYSQL_PWD=123456 ruoyi-mysql mysql -uroot ry-vue -e "ALTER TABLE sys_user DROP INDEX uk_sys_user_name_active, DROP COLUMN user_name_active;"
 ```
+
+## 补丁三：F-01 普通角色最小权限（SQL）
+
+`F-01-common-role-least-privilege.sql` 收窄种子「普通角色」（`role_id = 2`）：
+
+- 先把现有授权快照到 `sys_role_menu_f01_bak`，回滚只需一条 `INSERT IGNORE ... SELECT`；
+- 按 `sys_menu.perms` 结尾判定，删掉 47 条写操作授权（`add`/`edit`/`remove`/`import`/`export`/`resetPwd`/`forceLogout`/`batchLogout`/`changeStatus`/`unlock`/`code`），不依赖具体 `menu_id`；
+- 保留 `list` / `query` 等只读权限，普通角色仍能查看，不能改。
+
+这是兜底基线，不是业务设计：正式部署时业务角色应由部署方按职责新建，别把种子角色直接发给员工。业务连只读都不需要时，用脚本末尾的「更严方案」清空该角色全部授权。
+
+**为什么不禁用这个角色**：种子角色被大量二开项目直接使用，删掉会让存量账号突然无菜单；保留角色、收回写权限是影响最小的做法。新部署也可以直接改种子 SQL（`ry_20261117.sql` 里 85 行 `insert into sys_role_menu values ('2', ...)`），存量库则必须走这个脚本。
+
+### 应用与回滚
+
+```powershell
+Get-Content .\fixes\F-01-common-role-least-privilege.sql -Raw | docker exec -i -e MYSQL_PWD=123456 ruoyi-mysql mysql -uroot --default-character-set=utf8mb4 ry-vue
+```
+
+```powershell
+docker exec -e MYSQL_PWD=123456 ruoyi-mysql mysql -uroot ry-vue -e "INSERT IGNORE INTO sys_role_menu (role_id, menu_id) SELECT role_id, menu_id FROM sys_role_menu_f01_bak; DROP TABLE IF EXISTS sys_role_menu_f01_bak;"
+```
+
+### 验证方式
+
+脚本执行后核对两项：`remaining_write_perms` 为 0；用一个只挂「普通角色」的新账号登录，`POST /system/user` 应返回 403，`GET /system/user/list` 仍为 200。本机尚未执行这一步，执行记录待补。
 
 ## 补丁二：F-09 / F-11 会话吊销（Java）
 
