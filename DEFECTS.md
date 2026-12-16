@@ -197,7 +197,7 @@ P0 只给「上线前必须修」：F-01、F-09、F-11、F-22。F-02 列在 P1�
 | 编号 | F-22 |
 | 严重程度 | 中 |
 | 优先级 | P0 |
-| 状态 | 待修复（用例以 `xfail` 记录现状） |
+| 状态 | 已验证修复（本地补丁；上游未合入，CI 仍按 `xfail` 记录） |
 | 发现版本 | RuoYi-Vue 3.9.3 |
 | 发现日期 | 2026-12-16 |
 | 关联用例 | RO-07 |
@@ -221,9 +221,15 @@ P0 只给「上线前必须修」：F-01、F-09、F-11、F-22。F-02 列在 P1�
 
 **影响范围**：同名账号会导致 `selectUserByUserName` 的语义不确定（取到哪条取决于执行计划），登录、权限、审计都会受影响；手工制造或并发脚本就能触发，不需要恶意手段。
 
-**建议修复**：给 `user_name` 加唯一索引。若保留逻辑删除，用 `(user_name, del_flag)` 组合索引并在删除时改写 `user_name` 加后缀，或者引入独立的唯一键列；应用层校验只作为友好提示。
+**建议修复**：给 `user_name` 加唯一约束。若保留逻辑删除，用生成列（`del_flag='0'` 时取 `user_name`，否则 `NULL`）+ 唯一索引，或 `(user_name, del_flag)` 组合索引并在删除时改写 `user_name`；应用层校验只作为友好提示。本机已按生成列方案实现并验证，SQL 与回滚见 [fixes/F-22-unique-user-name.sql](fixes/F-22-unique-user-name.sql)。
 
 **回归方式**：RO-07 去掉 xfail，断言 1 成功 3 失败、库中 1 条。
+
+**修复验证（2026-12-16，本机）**
+- 应用补丁后 `show index from sys_user` 出现 `uk_sys_user_name_active`，生成列在 `del_flag='0'` 时取 `user_name`、删除后为 `NULL`。
+- RO-07 普通运行：`1 xpassed in 0.49s`；`--runxfail` 下：`1 passed in 0.40s`。
+- 全量接口层无回归：`179 passed, 2 xfailed, 1 xpassed in 46.52s`。
+- CI 仍从上游 SQL 建库、不含补丁，因此 RO-07 在 CI 里保持 `xfailed`；应用与回滚步骤见 [fixes/README.md](fixes/README.md)。
 
 ### F-23 在线用户列表存在 TOCTOU 空指针，接口偶发 500
 
@@ -285,13 +291,13 @@ P0 只给「上线前必须修」：F-01、F-09、F-11、F-22。F-02 列在 P1�
 | F-19 | 下载接口失败时仍返回 200 空体，调用方无法区分 | 低 | P2 | 待修复 | UP-10、UP-12 |
 | F-20 | 重复提交防护是死代码，写接口会被执行两次 | 中 | P1 | 待修复 | RO-05 |
 | F-21 | 畸形请求返回框架英文报错，暴露内部异常类型 | 低 | P2 | 待修复 | RO-01、RO-02 |
-| F-22 | 并发新增同名账号全部成功，`user_name` 无唯一索引 | 中 | P0 | 待修复（xfail） | RO-07 |
+| F-22 | 并发新增同名账号全部成功，`user_name` 无唯一索引 | 中 | P0 | 已验证修复（本地补丁，CI 仍 xfail） | RO-07 |
 | F-23 | 在线用户列表 TOCTOU 空指针，偶发 500 | 中 | P1 | 待修复 | ON-02 |
 | F-24 | 代码生成并发导入撞 MySQL 死锁，响应回显 SQL | 中 | P1 | 待修复 | GEN-03（并行） |
 
 ## 5. 状态与回归约定
 
-缺陷修复后用用例判定，不靠人工点一遍。三条 `xfail` 与缺陷是一一对应的：修好之后它们会从 `xfailed` 变成 `XPASS`，`strict=False` 保证这一变化不会把构建打红，但会在报告里显式列出。
+缺陷修复后用用例判定，不靠人工点一遍。`xfail(strict=False)` 与缺陷一一对应：修好后从 `xfailed` 变成 `XPASS`，不会把构建打红，但会在报告里显式列出。当前 F-22 已在本地补丁上转为 XPASS（见 [fixes/](fixes/)），上游原版仍让 CI 记录为 `xfailed`；剩下 W-05、PR-06 两条对应 F-09 / F-11，等上游修复后用同样方式验证。
 
 ```powershell
 # 回归已确认缺陷
@@ -301,4 +307,4 @@ P0 只给「上线前必须修」：F-01、F-09、F-11、F-22。F-02 列在 P1�
 .\.venv\Scripts\python.exe -m pytest tests/test_input_validation.py tests/test_robustness.py -q
 ```
 
-关闭标准：对应用例通过（或从 XPASS 转 PASS 并删掉 xfail 标记），且按「复现步骤」手工复核一次现象消失。上游若依发布新版本时，先按本文件重跑一遍重点缺陷，再决定是否保留对应条目。
+关闭标准：对应用例通过（或从 XPASS 转 PASS 并删掉 xfail 标记），且按「复现步骤」手工复核一次现象消失。F-22 已按这个流程走完：补丁应用后 RO-07 转 XPASS，`--runxfail` 下 PASSED，全量 179 passed / 2 xfailed / 1 xpassed。上游若依发布新版本时，先按本文件重跑一遍重点缺陷，再决定是否保留对应条目。
