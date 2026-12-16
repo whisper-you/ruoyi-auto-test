@@ -3,7 +3,7 @@
 [![api-test](https://github.com/whisper-you/ruoyi-auto-test/actions/workflows/test.yml/badge.svg)](https://github.com/whisper-you/ruoyi-auto-test/actions/workflows/test.yml)
 [![Allure 报告](https://img.shields.io/badge/Allure-在线报告-brightgreen)](https://whisper-you.github.io/ruoyi-auto-test/)
 
-基于 **RuoYi-Vue（若依）真实系统** 的自动化测试项目：pytest + requests + Playwright + PyMySQL + Redis + Allure，接口层 170 条 + 浏览器端到端 8 条。
+基于 **RuoYi-Vue（若依）真实系统** 的自动化测试项目：pytest + requests + Playwright + PyMySQL + Redis + Locust + Allure，接口层 182 条（含 12 条 JSON Schema 契约校验）+ 浏览器端到端 8 条 + Locust 性能基线。
 
 与常见的「公开 Demo 站点」不同，被测系统是本地完整部署的若依 3.9.3（Spring Boot 3 + MySQL 8 + Redis 7 + Vue 3），因此测试不仅能断言接口返回、直连数据库和缓存验证数据一致性，还能在真实浏览器里验证菜单、按钮、路由的裁剪是否与后端权限一致。
 
@@ -17,7 +17,9 @@
 | 数据库断言 | PyMySQL（直连 `ry-vue` 库） |
 | 缓存断言 | redis-py（读验证码、清登录失败计数） |
 | 文件断言 | openpyxl（读导出 xlsx、往导入模板里填数据） |
+| 契约校验 | jsonschema + referencing（Draft 2020-12，跨文件 `$ref`） |
 | UI 自动化 | Playwright 1.66 + pytest-playwright（Chromium 无头） |
+| 性能测试 | Locust 2.48（HttpUser，验证码仍从 Redis 读答案） |
 | 被测系统 | RuoYi-Vue 3.9.3（Docker 起 MySQL/Redis，后端 jar，前端 Vite） |
 
 ## 目录结构
@@ -26,6 +28,9 @@
 ruoyi-auto-test/
 ├── client/ruoyi_client.py      # 接口封装：URL、超时、token 头、验证码自动读取
 ├── db/mysql_client.py          # MySQL 直连（DictCursor）
+├── contracts/                  # 接口契约（JSON Schema Draft 2020-12）
+│   ├── registry.py             # 加载 schema、按 $id 跨文件解析 $ref、报错定位到字段路径
+│   └── schemas/                # 8 个核心接口各一份 + 实体公共定义 defs.json
 ├── conftest.py                 # 客户端 / token / 数据库 / 用户与角色工厂 fixture
 ├── tests/
 │   ├── test_login.py           # 登录认证 + 锁定/账号状态/token（12 条）
@@ -52,17 +57,25 @@ ruoyi-auto-test/
 │   ├── test_generator.py       # 代码生成导入/配置/预览/下载/删除（11 条）
 │   ├── test_upload.py          # 通用上传/头像/资源下载（12 条）
 │   ├── test_robustness.py      # 畸形请求、重复提交、并发写（7 条，1 条 xfail）
-│   └── test_oper_log.py        # 操作日志落库/导出/删除/清空（4 条）
+│   ├── test_oper_log.py        # 操作日志落库/导出/删除/清空（4 条）
+│   └── test_contracts.py       # 核心接口 JSON Schema 契约 + 契约自测（12 条）
 ├── ui/                         # 浏览器端到端，`pytest ui` 单独跑
 │   ├── helpers.py              # 验证码桥接、登录提交、表格/提示/弹窗动作
 │   ├── conftest.py             # admin 登录态复用、任意账号现场登录、页面建号清理
 │   ├── test_login_ui.py        # 真实验证码、错误验证码、初始密码提示、退出登录（4 条）
 │   ├── test_user_crud_ui.py    # 弹窗新增到删除的全链路、必填校验拦住请求（2 条）
 │   └── test_permission_ui.py   # 菜单/按钮/路由三处收窄（2 条）
+├── perf/
+│   ├── locustfile.py           # 性能场景：登录 + 六个只读任务，带阈值判定
+│   └── report/                 # 运行产物（HTML/CSV），已 gitignore
 ├── scripts/
 │   ├── start-env.ps1           # 一键起环境：容器 + 后端（可选前端）
-│   └── stop-env.ps1            # 停后端/前端（可选停容器）
+│   ├── stop-env.ps1            # 停后端/前端（可选停容器）
+│   └── run-perf.ps1            # 跑一轮性能基线，输出 HTML/CSV
+├── TEST_PLAN.md                # 测试计划：范围、准出标准、里程碑、风险应对
 ├── TEST_DESIGN.md              # 测试设计：范围、风险优先级、用例清单
+├── TEST_REPORT.md              # 测试报告：结论、执行结果、缺陷分析、性能基线
+├── DEFECTS.md                  # 缺陷单：模板、6 份完整单、24 条全量索引、回归约定
 ├── pytest.ini                  # 标记定义
 └── .github/workflows/test.yml  # CI：起 MySQL/Redis + 构建若依 + 跑用例
 ```
@@ -131,6 +144,7 @@ pytest -m user      # 用户管理、导入导出、个人中心
 pytest -m system    # 菜单/角色/部门/岗位/公告、字典/参数、定时任务、缓存监控、代码生成、文件上传
 pytest -m log       # 操作日志、登录日志
 pytest -m robustness # 畸形请求、重复提交与并发写
+pytest -m contract  # 核心接口的 JSON Schema 契约 + 契约自测
 pytest -m api       # 全部接口用例
 pytest ui           # 浏览器端到端 8 条（需前端在 80 端口）
 ```
@@ -140,6 +154,31 @@ pytest ui           # 浏览器端到端 8 条（需前端在 80 端口）
 ```bash
 pytest -n 4
 ```
+
+## 性能测试（Locust）
+
+需要后端已启动，且压测机（本机）能直连 Redis——登录不绕过验证码，答案仍从 `captcha_codes:<uuid>` 读。
+
+```powershell
+# 默认 20 并发、60 秒，全场景（含监控页）
+.\scripts\run-perf.ps1
+
+# 30 并发 90 秒，排除 /monitor/server（它固定 sleep 1 秒采样 CPU）
+.\scripts\run-perf.ps1 -Users 30 -Duration 90s -ExcludeMonitor
+
+# 开 Web UI 手动调并发（需要 venv 已激活）
+locust -f perf/locustfile.py
+```
+
+报告落在 `perf/report/report.html`（同前缀还有 CSV）。跑完会打印判定结果，未达标退出码为 1：
+
+| 指标 | 阈值 | 环境变量 |
+|---|---|---|
+| 失败率 | ≤ 1% | `PERF_MAX_FAIL_RATIO` |
+| 整体 P95 | ≤ 1500 ms | `PERF_MAX_P95_MS` |
+| `/system/user/list` P95 | ≤ 300 ms | `PERF_MAX_USER_LIST_P95_MS` |
+
+本机基线（20 并发 60 秒）：1982 个请求、0 失败、33.3 req/s，业务读 P95 11 ms；整体 P95 180 ms 是被 `/monitor/server` 的 1 秒采样拉高的。60 并发时吞吐 111 req/s、业务读 P95 仍是 13 ms，登录 P95 从 180 ms 涨到 310 ms（BCrypt 吃 CPU）。场景设计与完整数据见 [TEST_DESIGN.md](TEST_DESIGN.md) 第 10 节。
 
 ## 环境变量
 
@@ -152,6 +191,9 @@ pytest -n 4
 | `MYSQL_DATABASE` | `ry-vue` | 库名 |
 | `REDIS_HOST` / `REDIS_PORT` | `127.0.0.1` / `6379` | 缓存 |
 | `RUOYI_UI_BASE_URL` | `http://localhost` | UI 用例访问的前端地址（Vite 默认 80 端口） |
+| `PERF_WAIT_MIN` / `PERF_WAIT_MAX` | `0.5` / `1.5` | 压测任务之间的思考时间（秒），为 0 会变成无限并发 |
+| `PERF_MAX_FAIL_RATIO` / `PERF_MAX_P95_MS` | `0.01` / `1500` | 性能判定阈值 |
+| `PERF_MAX_USER_LIST_P95_MS` | `300` | `/system/user/list` 单独的 P95 阈值 |
 
 ## 设计要点
 
@@ -181,4 +223,6 @@ pytest -n 4
 - **数据零残留**：`user_factory` / `role_factory` / `dept_factory` / `post_factory` / `notice_factory` / `job_factory` / `gen_source` 创建的数据在 teardown 中接口删除 + SQL 物理删除，关联表（含 `sys_notice_read`、`sys_job_log`、`gen_table_column`）一并清理，临时业务表直接 drop，上传的文件按 `uploaded_files` 从磁盘删掉；账号清理还会按 userName 删掉残留的 `login_tokens:*`（导入账号同样处理），避免已删用户的会话继续出现在在线用户列表里。整轮结束时 `pytest_sessionfinish` 再按前缀扫一遍数据库和上传目录，有残留就打印 `RESIDUE ...` 并让退出码变 1。
 - **并行执行**：`pytest -n 4` 本地约 20 秒（串行约 49 秒）。代价是共享状态会打架，所以 `pytest.ini` 设了 `--dist loadgroup`，操作/登录日志（有全局 `clean`）、公告（`unreadCount` 是全站聚合值）、代码生成（并发导入死锁）各自成组；在线用户依赖全局会话快照，`-n` 下整体跳过，串行跑法（CI）覆盖。CI 仍用串行，并行只作本地加速。
 - **UI 端到端**：验证码不 mock——拦页面自己发出的 `/dev-api/captchaImage` 响应拿 `uuid`，答案仍从 Redis 的 `captcha_codes:<uuid>` 读，测的是同一套验证码链路，只是跳过识图；登录成功后反过来断言这枚验证码已被消费。admin 登录态用 `storage_state` 在会话内复用，只有「退出登录」那条用独立上下文（logout 会把共享 token 从 Redis 删掉，复用会连累后面的用例）。用户管理一条链路走「弹窗新增 → 搜索命中 → 库里字段核对 → 页面删除 → 库里逻辑删除」，只断言接口 200 抓不到「提示成功但列表没刷新」。权限用例现场建只挂「系统管理 > 用户管理」的角色，同时验侧边栏只渲染授权菜单、`v-hasPermi` 把新增/删除按钮从 DOM 移除、直接敲 `/system/role` 落到 404——接口层的 403 证明不了前端会不会把没授权的入口画出来。
+- **接口契约（JSON Schema）**：`contracts/schemas/` 给 8 个核心接口写 Draft 2020-12 契约，`$ref` 落到 `defs.json` 的实体定义、由 `referencing.Registry` 按 `$id` 跨文件解析（不靠文件路径）。严格程度是分层的：信封层（`code`/`msg`/`data`/`rows`/`total`）`additionalProperties: false`，多一个少一个键都红；实体层（user/role/dept/post/dictData）故意宽松，后端加业务字段不打扰，但类型改错、必需字段消失会红；路由和监控这类键集固定的 VO 整棵树严格。另有 3 条自测故意改坏真实响应（类型、多余字段、缺必需字段），证明契约真会拦——把 `user_list.json` 里 `total` 的 `integer` 改成 `string`，`test_user_list_contract` 立刻报 `total: 2 is not of type 'string'`，其余用例不受影响。和已有的值断言正好互补：加字段不假红，悄悄改类型不假绿。
+- **性能基线（Locust）**：按「一个管理员在后台干活」建模，不拿单接口刷总量——打开用户管理页要连发列表 + 部门树 + 角色下拉三个请求，算一个任务；权重按真实使用频度给（用户页 5 / 字典 3 / 搜索 2 / 首页 1 / 角色 1 / 监控 1），中间留 0.5~1.5 秒思考时间。写接口一律不压：造出来的数据要清理，并发新增还会撞上 F-22。登录不绕过验证码，压的是完整链路。`/monitor/server` 单独打 `monitor` 标签——它服务端固定 sleep 1 秒采样 CPU，不排除会把整体 P95 顶到一千多毫秒，掩盖业务接口的真实表现。阈值写在 `quitting` 事件里、以退出码体现（`PERF_MAX_*` 可覆盖），想接 CI 直接接。
 - **三层断言**：接口契约 → 数据库 → 缓存，见 [TEST_DESIGN.md](TEST_DESIGN.md)。
