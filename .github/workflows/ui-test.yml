@@ -1,0 +1,162 @@
+name: ui-test
+
+# UI 层不进 push 主链路：前端构建 + Chromium 下载会让每次提交多等 3~5 分钟，
+# 且 UI 用例天生比接口 flaky。这里用「手动触发 + 每晚一次」的独立流水线，
+# 目的是证明页面链路在干净环境里能跑通，而不是给每次提交设卡。
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 18 * * *" # UTC 18:00 = 北京时间次日 02:00
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ui-test
+  cancel-in-progress: true
+
+jobs:
+  ui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: "123456"
+          MYSQL_DATABASE: ry-vue
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h127.0.0.1 -uroot -p123456"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # ---------- 被测后端：与 test.yml 相同，固定 3.9.3 的 commit ----------
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: 下载若依后端
+        run: |
+          curl -sSL -o /tmp/ruoyi.tar.gz \
+            https://github.com/yangzongzhuan/RuoYi-Vue/archive/72973e0687b1aa371c942cc7d7727c2f4d5635ce.tar.gz
+          mkdir -p /tmp/ruoyi
+          tar -xzf /tmp/ruoyi.tar.gz -C /tmp/ruoyi --strip-components=1
+          grep -m1 "<version>" /tmp/ruoyi/pom.xml
+
+      - name: 修改数据库密码
+        run: |
+          sed -i 's/password: password/password: 123456/' /tmp/ruoyi/ruoyi-admin/src/main/resources/application-druid.yml
+
+      - name: 导入建表 SQL
+        run: |
+          for f in /tmp/ruoyi/sql/ry_*.sql; do
+            docker run --rm --network host -v "$f":/sql/schema.sql mysql:8.0 \
+              sh -c "mysql --default-character-set=utf8mb4 -h127.0.0.1 -uroot -p123456 ry-vue < /sql/schema.sql"
+          done
+          docker run --rm --network host -v /tmp/ruoyi/sql/quartz.sql:/sql/quartz.sql mysql:8.0 \
+            sh -c "mysql --default-character-set=utf8mb4 -h127.0.0.1 -uroot -p123456 ry-vue < /sql/quartz.sql"
+
+      - name: 构建并启动后端
+        run: |
+          mvn -f /tmp/ruoyi/pom.xml -q -DskipTests package
+          sudo mkdir -p /home/ruoyi/logs
+          sudo chown -R "$USER" /home/ruoyi
+          nohup java -jar /tmp/ruoyi/ruoyi-admin/target/ruoyi-admin.jar > /tmp/ruoyi.log 2>&1 &
+          APP_PID=$!
+          for i in $(seq 1 60); do
+            curl -sf http://localhost:8080/captchaImage > /dev/null && echo "后端已就绪" && exit 0
+            if ! kill -0 "$APP_PID" 2>/dev/null; then
+              echo "后端进程已退出"
+              tail -100 /tmp/ruoyi.log
+              exit 1
+            fi
+            sleep 3
+          done
+          echo "后端启动超时" && tail -100 /tmp/ruoyi.log && exit 1
+
+      # ---------- 前端：固定 v3.9.3，dev server 改到 8081 ----------
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: 拉取 RuoYi-Vue3
+        run: |
+          # 与后端 3.9.3 配套的前端 tag；锁 tag 而不是 master，避免上游移动
+          git clone --depth 1 --branch v3.9.3 \
+            https://github.com/yangzongzhuan/RuoYi-Vue3.git /tmp/ruoyi-web
+          git -C /tmp/ruoyi-web rev-parse --short HEAD
+
+      - name: 安装前端依赖
+        working-directory: /tmp/ruoyi-web
+        run: npm install --no-audit --no-fund
+
+      - name: 启动前端
+        working-directory: /tmp/ruoyi-web
+        run: |
+          # vite.config.js 里端口写死 80，非 root 绑不上；用 CLI 覆盖到 8081
+          nohup npm run dev -- --port 8081 --host 127.0.0.1 > /tmp/vite.log 2>&1 &
+          VITE_PID=$!
+          for i in $(seq 1 60); do
+            curl -sf http://127.0.0.1:8081/login > /dev/null && echo "前端已就绪" && exit 0
+            if ! kill -0 "$VITE_PID" 2>/dev/null; then
+              echo "前端进程已退出"
+              tail -100 /tmp/vite.log
+              exit 1
+            fi
+            sleep 2
+          done
+          echo "前端启动超时" && tail -100 /tmp/vite.log && exit 1
+
+      # ---------- 测试层 ----------
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: 安装测试依赖
+        run: pip install -r requirements.txt
+
+      - name: 安装 Chromium
+        run: playwright install --with-deps chromium
+
+      - name: 运行 UI 用例
+        env:
+          RUOYI_UI_BASE_URL: http://127.0.0.1:8081
+        run: pytest ui -v --alluredir=allure-results-ui --clean-alluredir
+
+      - name: 失败时收集日志
+        if: failure()
+        run: |
+          echo "=== 后端日志 ==="
+          tail -200 /tmp/ruoyi.log || true
+          echo "=== 前端日志 ==="
+          tail -200 /tmp/vite.log || true
+          echo "=== 后端错误日志 ==="
+          tail -200 /home/ruoyi/logs/sys-error.log || true
+
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: ui-failure-logs
+          path: |
+            /tmp/ruoyi.log
+            /tmp/vite.log
+            /home/ruoyi/logs
+            allure-results-ui
+          retention-days: 7
