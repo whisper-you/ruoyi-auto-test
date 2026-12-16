@@ -52,13 +52,12 @@ def _wait_new_user_log(db, watermark: int, user_name: str):
     return None
 
 
-@allure.title("新增用户后操作日志落库（按本次用户定位）")
+@allure.title("新增用户后日志落库，并能在日志列表接口查到同一条")
 def test_oper_log_records_user_creation(client, token, db, user_factory):
     start = _watermark(db)
     user = user_factory()
 
     row = _wait_new_user_log(db, start, user["userName"])
-
     assert row, "10 秒内没有等到本次新增用户的操作日志"
     assert row["oper_id"] > start
     assert row["title"] == "用户管理"
@@ -66,23 +65,15 @@ def test_oper_log_records_user_creation(client, token, db, user_factory):
     assert row["status"] == 0  # 0 = 正常
     assert row["oper_name"] == "admin"
 
-
-@allure.title("操作日志接口能查到本次新增记录")
-def test_oper_log_list_api_returns_records(client, token, db, user_factory):
-    start = _watermark(db)
-    user_factory()
-
-    body = None
+    # 同一条日志要能从列表接口查到：落库和可查询是两件事
     matched = None
     deadline = time.time() + TIMEOUT
     while time.time() <= deadline:
-        body = client.list_oper_logs(token, pageNum=1, pageSize=10).json()
+        body = client.list_oper_logs(
+            token, pageNum=1, pageSize=50, title="用户管理"
+        ).json()
         matched = next(
-            (
-                row
-                for row in body.get("rows", [])
-                if row["operId"] > start and row["title"] == "用户管理"
-            ),
+            (item for item in body.get("rows", []) if item["operId"] == row["oper_id"]),
             None,
         )
         if matched:
@@ -90,8 +81,8 @@ def test_oper_log_list_api_returns_records(client, token, db, user_factory):
         time.sleep(0.5)
 
     assert body["code"] == 200
-    assert matched, "10 秒内列表接口没有返回本次操作日志"
-    assert matched["operId"] > start
+    assert matched, "10 秒内日志列表接口没有返回刚落库的那条记录"
+
 
 
 @allure.story("导出")

@@ -34,19 +34,28 @@ def test_restricted_user_get_info_has_no_permissions(client, restricted_token, r
     assert body["permissions"] == []
 
 
-@allure.title("无权限角色新增用户被 403，库里不产生数据")
-def test_restricted_user_cannot_create_user(client, restricted_token, db):
-    user_name = f"auto_forbidden_{uuid.uuid4().hex[:6]}"
-    resp = client.create_user(
-        restricted_token,
-        {"userName": user_name, "nickName": "越权创建", "password": "Auto@123456"},
-    )
-    body = resp.json()
-    assert body["code"] == 403
-    assert "没有权限" in body["msg"]
+@allure.title("没有新增权限的角色（无权限 / 只读）都建不了用户，库里不落数据")
+def test_roles_without_add_permission_cannot_create_user(
+    client, db, restricted_token, list_only_token
+):
+    """两个角色差在有没有 list 权限，但新增都该被 403 挡住。
 
-    row = db.query_one("select count(*) as c from sys_user where user_name = %s", (user_name,))
-    assert row["c"] == 0
+    同形状的两条用例合成一条循环，断言的区别只在角色本身；
+    列表权限的差异由 test_list_only_role_can_list_users 单独覆盖。
+    """
+    for label, token in (("无权限角色", restricted_token), ("只读角色", list_only_token)):
+        with allure.step(label):
+            user_name = f"auto_denied_{uuid.uuid4().hex[:6]}"
+            body = client.create_user(
+                token,
+                {"userName": user_name, "nickName": "越权创建", "password": "Auto@123456"},
+            ).json()
+            assert body["code"] == 403
+            assert "没有权限" in body["msg"]
+            row = db.query_one(
+                "select count(*) as c from sys_user where user_name = %s", (user_name,)
+            )
+            assert row["c"] == 0
 
 
 @allure.title("只挂查看权限的角色能查询用户列表")
@@ -58,17 +67,3 @@ def test_list_only_role_can_list_users(client, list_only_token):
 
     info = client.get_info(list_only_token).json()
     assert info["permissions"] == ["system:user:list"]
-
-
-@allure.title("只挂查看权限的角色新增用户被 403，且不落库")
-def test_list_only_role_cannot_create_user(client, list_only_token, db):
-    user_name = f"auto_denied_{uuid.uuid4().hex[:6]}"
-    body = client.create_user(
-        list_only_token,
-        {"userName": user_name, "nickName": "越权新增", "password": "Auto@123456"},
-    ).json()
-    assert body["code"] == 403
-    assert "没有权限" in body["msg"]
-
-    row = db.query_one("select count(*) as c from sys_user where user_name = %s", (user_name,))
-    assert row["c"] == 0

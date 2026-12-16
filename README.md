@@ -3,7 +3,7 @@
 [![api-test](https://github.com/whisper-you/ruoyi-auto-test/actions/workflows/test.yml/badge.svg)](https://github.com/whisper-you/ruoyi-auto-test/actions/workflows/test.yml)
 [![Allure 报告](https://img.shields.io/badge/Allure-在线报告-brightgreen)](https://whisper-you.github.io/ruoyi-auto-test/)
 
-基于 **RuoYi-Vue（若依）真实系统** 的接口自动化测试项目：pytest + requests + PyMySQL + Redis + Allure，共 179 条用例。
+基于 **RuoYi-Vue（若依）真实系统** 的接口自动化测试项目：pytest + requests + PyMySQL + Redis + Allure，共 170 条用例。
 
 与常见的「公开 Demo 站点」不同，被测系统是本地完整部署的若依 3.9.3（Spring Boot 3 + MySQL 8 + Redis 7），因此测试不仅能断言接口返回，还能直连数据库和缓存验证数据一致性。
 
@@ -28,9 +28,9 @@ ruoyi-auto-test/
 ├── conftest.py                 # 客户端 / token / 数据库 / 用户与角色工厂 fixture
 ├── tests/
 │   ├── test_login.py           # 登录认证 + 锁定/账号状态/token（12 条）
-│   ├── test_permission.py      # 403 与按钮级权限边界（5 条）
+│   ├── test_permission.py      # 403 与按钮级权限边界（4 条）
 │   ├── test_data_scope.py      # 数据权限横向越权（4 条）
-│   ├── test_data_scope_write.py # 跨部门写操作越权（5 条）
+│   ├── test_data_scope_write.py # 跨部门写操作越权（1 条 5 步）
 │   ├── test_input_validation.py # 入参校验与分页边界（11 条）
 │   ├── test_user.py            # 用户管理 CRUD + 落库断言（7 条）
 │   ├── test_user_lifecycle.py  # 账号生命周期：登录/授权/启停用/改密（6 条，1 条 xfail）
@@ -38,7 +38,7 @@ ruoyi-auto-test/
 │   ├── test_dept_crud.py       # 部门树、改名、重名与删除保护（6 条）
 │   ├── test_menu_crud.py       # 菜单层级、重名/环路、删除保护、角色菜单树、排序（8 条）
 │   ├── test_import_export.py   # 导入模板、导入新增/重复/覆盖、导出内容（6 条）
-│   ├── test_dict_config.py     # 字典/参数写操作与 Redis 缓存刷新（9 条）
+│   ├── test_dict_config.py     # 字典/参数写操作与 Redis 缓存刷新（10 条）
 │   ├── test_role_auth.py       # 角色授权用户、批量分配、停用角色权限回收（5 条）
 │   ├── test_online_user.py     # 在线会话、强制下线、监控权限（3 条）
 │   ├── test_profile.py         # 个人资料、本人改密与会话撤销（6 条，1 条 xfail）
@@ -47,12 +47,11 @@ ruoyi-auto-test/
 │   ├── test_post_crud.py       # 岗位增改查、唯一约束、删除保护（7 条）
 │   ├── test_notice.py          # 公告增改删、标题校验、已读标记（8 条）
 │   ├── test_job.py             # 定时任务增改删、启停、执行与调度日志（11 条）
-│   ├── test_system_query.py    # 角色/部门/字典/参数（4 条）
 │   ├── test_monitor.py         # 缓存概览/键值/清理、服务器信息（7 条）
 │   ├── test_generator.py       # 代码生成导入/配置/预览/下载/删除（11 条）
 │   ├── test_upload.py          # 通用上传/头像/资源下载（12 条）
 │   ├── test_robustness.py      # 畸形请求、重复提交、并发写（7 条，1 条 xfail）
-│   └── test_oper_log.py        # 操作日志落库/导出/删除/清空（5 条）
+│   └── test_oper_log.py        # 操作日志落库/导出/删除/清空（4 条）
 ├── scripts/
 │   ├── start-env.ps1           # 一键起环境：容器 + 后端（可选前端）
 │   └── stop-env.ps1            # 停后端/前端（可选停容器）
@@ -149,7 +148,7 @@ pytest -n 4
 - **验证码自动化**：若依把验证码算术答案写进 Redis 的 `captcha_codes:<uuid>`，客户端读取后直接提交，测试不需要 OCR；同时验证验证码一次性使用。
 - **防账号锁定**：负向登录用例全部使用一次性账号，跑完清理 `pwd_err_cnt:<user>`；会话开始时清零 `pwd_err_cnt:admin` 只作兜底。同时覆盖禁用/删除账号、登出后 token 失效和伪造 token。
 - **权限边界**：不复用种子里的「普通角色」（默认有 85 个菜单权限），现场创建 `menuIds=[]` 和只挂 `system:user:list` 两种角色，分别验证 403 和「能查不能改」，且数据不落库。
-- **数据权限**：现场建两个部门、一个 `dataScope=2/4/5` 的角色和越权目标账号，验证用户列表与部门列表只返回授权范围；再直接拿越权目标的 ID 调详情/修改/删除/重置密码/改状态，确认 `checkUserDataScope` 五处都拦截且库中数据不变。自定义范围需单独调 `PUT /system/role/dataScope` 才会写 `sys_role_dept`。
+- **数据权限**：现场建两个部门、一个 `dataScope=2/4/5` 的角色和越权目标账号，验证用户列表与部门列表只返回授权范围；再直接拿越权目标的 ID 依次调详情/修改/删除/重置密码/改状态——一条用例五个 step，确认 `checkUserDataScope` 五处都拦截，且操作前后 `nick_name/del_flag/password/status` 快照一致。自定义范围需单独调 `PUT /system/role/dataScope` 才会写 `sys_role_dept`。
 - **入参与分页边界**：邮箱/长度/唯一约束/缺密码逐项验证且断言不落库；XSS 按「先清洗再校验」的真实现象断言（`<script>` 清洗后入库，`<img onerror>` 被拒）；分页覆盖 pageNum 为 0、负数和超界，以及 pageSize 为 0、负数。
 - **用户生命周期**：把「管理员改完，账号行为是否跟着变」串起来——新号能登录、授权后重新登录权限生效、撤销后 403、接口停用后登录被拒、启用后恢复、重置密码后旧口令失效。删除用户后旧 token 仍可用（F-09）用 `xfail` 记录现状，若依修复后会自动转为 XPASS。
 - **角色与部门**：角色改菜单会触发 `refreshPermissionByRoleId`，在线用户权限当场刷新（R-06 故意不重新登录）；删除保护分三种拒绝场景验证——角色已分配用户、部门有子部门、部门有用户，其中部门返回的是警告码 601 而非 500。角色删除是逻辑删除，但菜单关联会被物理清掉（F-10）。

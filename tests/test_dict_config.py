@@ -315,3 +315,21 @@ def test_refresh_config_cache_reloads_from_db(
 
     cached = redis_client.get(key)
     assert cached and config["configValue"] in cached and "旧值" not in cached
+
+
+@allure.story("参数")
+@allure.title("configKey 接口把值放在 msg 而不是 data，且与库里一致（F-04）")
+def test_config_value_by_key_returns_msg(client, token, db):
+    """从只读接口搬到这里的唯一一条：验证接口契约与库中数据。
+
+    若依这里走的是 success(String msg) 重载，`data` 是空的；前端
+    `useDict`/配置读取都依赖这个字段位置，加字段或改结构都会让页面静默取空。
+    """
+    body = client.config_by_key(token, "sys.account.captchaEnabled").json()
+    assert body["code"] == 200
+    assert "data" not in body or body["data"] is None
+    row = db.query_one(
+        "select config_value from sys_config where config_key = %s",
+        ("sys.account.captchaEnabled",),
+    )
+    assert body["msg"] == row["config_value"]
