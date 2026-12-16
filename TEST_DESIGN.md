@@ -105,7 +105,7 @@
 7. **结构契约（JSON Schema）**：前面五条策略断言的大多是「值对不对」，接口新增字段、把 `int` 悄悄改成 `string` 都不会红。`contracts/schemas/` 另外用 Draft 2020-12 描述 8 个核心接口的结构，严格程度分层：信封层（`code`/`msg`/`data`/`rows`/`total`）不允许出现未声明字段；实体层（user/role/dept/post/dictData）允许后端加业务字段，但类型改错、必需字段消失会红；路由树与监控数据键集固定，整棵树严格。契约文件之间用 `$ref` 复用实体定义，由 `referencing.Registry` 按 `$id` 解析。CT-10 ~ CT-12 故意改坏真实响应，证明这层真的有牙。
 8. **性能基线**：Locust 按真实使用配比压读接口（不含写接口），记录吞吐、P50/P95 和失败率，并把阈值写成进程退出码。单接口「很快」说明不了问题——同一轮里固定 1 秒采样 CPU 的 `/monitor/server`、CPU 密集的登录，会把整体 P95 拉出完全不同的形状，见第 10 节。
 
-## 5. 用例清单（190 条：接口 182 + UI 8）
+## 5. 用例清单（191 条：接口 183 + UI 8）
 
 | 编号 | 用例 | 模块 | 优先级 | 断言要点 |
 |---|---|---|---|---|
@@ -132,8 +132,9 @@
 | W-02 | 授权后重新登录生效、撤销后收回 | 生命周期 | P0 | 重新登录后 permissions 恰为 `["system:user:list"]`；撤销后 403，`sys_user_role` 清空 |
 | W-03 | 接口停用后拒绝登录、启用后恢复 | 生命周期 | P1 | status 落库为 1 时登录提示「封禁」；改回 0 后可再次登录 |
 | W-04 | 重置密码后旧密码失效 | 生命周期 | P0 | 密码哈希变化，旧密码返回「用户不存在/密码错误」，新密码可登录 |
-| W-05 | 删除用户后旧 token 是否失效 | 生命周期 | P1 | 登录被拒；旧 token 仍可用（xfail，见 F-09） |
+| W-05 | 删除用户后旧 token 是否失效 | 生命周期 | P1 | 登录被拒；旧 token 返回 401（见 F-09，本机补丁已通过） |
 | W-06 | 修改昵称后重新登录可见 | 生命周期 | P2 | getInfo 返回新昵称（权限与资料按登录时快照） |
+| W-07 | 停用用户后旧 token 是否失效 | 生命周期 | P1 | 停用后旧 token 返回 401（F-09 的另一个入口） |
 | R-01 | 创建角色菜单关联落库 | 角色 | P1 | `sys_role_menu` 恰为提交的菜单集 |
 | R-02 | 修改角色整体替换菜单集 | 角色 | P1 | 旧菜单解绑、新菜单落库，角色名同步更新 |
 | R-03 | 角色权限标识重复 | 角色 | P1 | code=500，msg 含「角色权限已存在」，库中仅一条 |
@@ -203,7 +204,7 @@
 | PR-03 | 邮箱或手机号与他人重复 | 个人中心 | P1 | 500「邮箱账号已存在」/「手机号码已存在」，库中资料不变 |
 | PR-04 | 旧密码错误或新旧密码相同 | 个人中心 | P1 | 500 对应文案，密码哈希不变 |
 | PR-05 | 本人改密成功 | 个人中心 | P0 | 哈希变化、pwd_update_date 落库、isDefaultModifyPwd 转 false；旧密码登录失败、新密码成功 |
-| PR-06 | 改密后其他会话应失效 | 个人中心 | P0 | 旧 token 应 401；现状 200（xfail，见 F-11） |
+| PR-06 | 改密后其他会话应失效 | 个人中心 | P0 | 旧 token 返回 401，当前 token 仍可用（见 F-11，本机补丁已通过） |
 | LL-01 | 清空登录日志 | 登录日志 | P2 | 接口 200，sys_logininfor 清空 |
 | LL-02 | 失败登录落库并可按用户名查询 | 登录日志 | P1 | 异步落库 status=1、msg 含「密码」；接口 total=1 且字段一致 |
 | LL-03 | 按 infoId 删除登录日志 | 登录日志 | P1 | 库中记录删除，按用户名查询 total=0 |
@@ -323,7 +324,7 @@
 - 在线用户列表按 `login_tokens:*` 扫描，行里的 tokenId 就是 Redis 键后缀；强制下线直接删键，所以同一 JWT 再请求会 401。列表支持 userName 精确过滤，用例按用户名查自己的会话，不受其他登录残留干扰。
 - 登录态也要清：`user_factory` 的 teardown 除了删 `pwd_err_cnt`，还会扫 `login_tokens:*` 按 userName 精确删除；否则接口建的用户被删后 token 会挂到过期，并出现在在线用户列表里。导入产生的账号由 `imported_users` 清理，调用同一函数；`login_as` fixture 也会在用例结束时逐个登出。admin 自身的测试会话不主动删（无法与真实登录区分），交给 token TTL 自然过期。
 - 个人中心改资料只接受昵称、邮箱、手机号、性别四个字段，`userName` 和 `deptId` 即使传了也不生效；手机号/邮箱唯一性校验复用用户管理那套逻辑，改资料失败时库里保持原值。
-- `updatePwd` 只把新哈希写回当前 token 的登录缓存（`tokenService.setLoginUser`），不会清理该用户的其他 token；PR-06 用 xfail 记录「改密后其他会话仍有效」（F-11）。改密会写 `pwd_update_date`，`getInfo` 的 `isDefaultModifyPwd` 从 true 变 false。
+- `updatePwd` 只把新哈希写回当前 token 的登录缓存（`tokenService.setLoginUser`），上游原版不会清理该用户的其他 token；PR-06 用 xfail 记录「改密后其他会话仍有效」（F-11），本机补丁补了一次 `revokeUserTokens(userId, 当前token)` 后转 XPASS。改密会写 `pwd_update_date`，`getInfo` 的 `isDefaultModifyPwd` 从 true 变 false。
 - 登录日志是 `AsyncManager` 异步落库，按 `info_id` 轮询等待；`clean` 会清空整张表，用例放在文件最前面执行，先留 0.5 秒让前序异步日志落完再清，避免删完又被追加。
 - 解锁接口清的是 `pwd_err_cnt:<userName>`；锁定期间即使密码正确也报锁定，解锁后错误密码回到普通的「密码错误」提示，正确密码可立即登录。
 - `getRouters` 只返回目录（M）和菜单（C），父目录没授权时子菜单不会挂到树上；RT-02 同时授权「系统管理」目录（1）和「用户管理」菜单（100）。
@@ -369,11 +370,11 @@
 ## 7. 已知限制
 
 - 依赖本机若依环境（Docker 的 MySQL/Redis + 后端 jar）；CI 中通过 GitHub Actions services + 源码构建复现。
-- CI 已跑通全量接口层 182 条（run 49795174107，commit `3e4d6cc`：179 passed + 3 xfailed，43.26 秒），含契约层 12 条；UI 8 条与性能层不在 CI 范围内。
+- CI 已跑通全量接口层（run 49795174107，commit `3e4d6cc`：182 条，179 passed + 3 xfailed，43.26 秒），含契约层 12 条；UI 8 条与性能层不在 CI 范围内。
 - 操作日志是异步写入，用例按 `oper_id` 水位 + 本次 `userName` 轮询 10 秒，不再被历史日志假绿。
 - `/system/config/configKey/{key}` 把配置值放在 `msg` 字段（Java 方法重载 `success(String)` 导致），断言按实际契约写，不按「想当然」的 `data` 写。
 - 部分断言依赖默认种子数据（admin、若依科技、sys_normal_disable），换库或改种子后会红，属预期。
-- 删除/停用用户不会撤销已签发的 token（F-09）。W-05 用 `xfail(strict=False)` 记录现状：若依日后修复会变成 XPASS，不会误红。
+- 删除/停用用户不会撤销已签发的 token（F-09）、本人改密不撤销其他会话（F-11）。W-05、W-07、PR-06 用 `xfail(strict=False)` 记录现状：上游原版下记 `xfailed`，打上 [fixes/F-09-F-11-token-revocation.patch](fixes/F-09-F-11-token-revocation.patch) 后转 XPASS，两种情况都不会误红。
 - 导入导出只覆盖 xlsx 模板与单行数据，不测超大文件、多 sheet、公式单元格或 `.xls` 旧格式。
 - 头像上传需要写入目录：本机用 `subst D: <目录>` 临时映射出 `D:/ruoyi/uploadPath`（重启后失效），或在启动后端时用 `--ruoyi.profile` 指向可写目录；CI 的 Linux 下同一配置落到工作区相对路径，不需要额外处理。映射不在时 UP-07/UP-08 会失败，其余用例不受影响。
 - 登录日志的 `clean` 用例会清空 `sys_logininfor`，这是接口本身的语义；本机跑完全量后只保留本次运行产生的登录记录，历史登录日志会被清掉。
@@ -411,7 +412,7 @@
 | 入参校验 | — | ✅ V-01 ~ V-08（格式/长度/唯一/XSS/必填） | 部分：仅 admin 正向 | ✅ 拒绝时不落库、唯一约束只留一条 | — |
 | 分页边界 | ✅ V-09 ~ V-11 | ✅ 0/负数/超界 | — | ✅ total 稳定 | — |
 | 用户管理 | ✅ U-01 ~ U-03、U-06、U-07 | ✅ U-04、U-05 | 部分：仅 admin 正向 | ✅ 落库、逻辑删除 | — |
-| 用户生命周期 | ✅ W-01 ~ W-06 | ✅ W-03 停用 | ✅ W-02 授权与撤权生效 | ✅ 关联表、密码哈希、库中状态 | ✅ 登录快照，重登后生效 |
+| 用户生命周期 | ✅ W-01 ~ W-07 | ✅ W-03 停用 | ✅ W-02 授权与撤权生效 | ✅ 关联表、密码哈希、库中状态 | ✅ 登录快照，重登后生效 |
 | 角色管理 | ✅ R-01、R-02、R-05 | ✅ R-03 | ✅ R-04 删除保护、R-06 在线刷新 | ✅ 角色行 + 菜单关联 | ✅ 改菜单即刷新 `login_tokens` |
 | 部门管理 | ✅ T-01、T-02、T-06 | ✅ T-03 | ✅ T-04、T-05 删除保护（601） | ✅ 层级与 parent_id | ✅ deptTree 组装 |
 | 菜单管理 | ✅ M-01、M-06、M-08 | ✅ M-02、M-03 | ✅ M-04、M-05 删除保护（601） | ✅ 层级、路由唯一、物理删除 | ✅ treeselect / roleMenuTreeselect |
@@ -449,9 +450,9 @@
 | F-06 | 低 | `POST /system/role` 静默忽略 `deptIds`：带 `dataScope=2` 创建角色返回 200，但 `sys_role_dept` 不落库，自定义范围实际为空（查不到任何数据）；必须再调 `PUT /system/role/dataScope` | D-01 首轮实测用户列表为空，查库 `sys_role_dept` 无记录；补调 `/dataScope` 后用例通过 |
 | F-07 | 低 | 新增用户不传 `password` 时没有字段校验，直接抛底层异常 `rawPassword cannot be null`，返回给调用方的是实现细节而非业务文案 | V-08 实测 code=500、msg=`rawPassword cannot be null`；`SysUser.password` 无 `@NotBlank` |
 | F-08 | 中 | 分页参数无上下限：`pageSize` 可传 100000 一次拉全表；`pageSize<=0` 时 PageHelper 返回空 rows 而非默认值；`pageNum` 超界被静默改到最后一页 | V-09 ~ V-11 实测；`PageDomain.reasonable` 默认 true，代码未限制 `pageSize` 上限 |
-| F-09 | 中 | 删除/停用用户不会撤销已签发的 token：账号删除后，旧 token 在过期前（默认 30 分钟）仍能通过鉴权访问接口，只有重新登录才会被拦 | W-05：删除后登录返回「用户不存在/密码错误」，但旧 token 调 `/getInfo` 仍为 200；`SysUserServiceImpl.deleteUserById` 只做逻辑删除，未清理 `login_tokens:*`，`TokenService` 也只有按 token 删除的 `delLoginUser` |
+| F-09 | 中 | 删除/停用用户不会撤销已签发的 token：账号删除后，旧 token 在过期前（默认 30 分钟）仍能通过鉴权访问接口，只有重新登录才会被拦 | W-05、W-07：删除/停用后登录返回「用户不存在/密码错误」或「封禁」，但旧 token 调 `/getInfo` 仍为 200；`SysUserServiceImpl.deleteUserById` 只做逻辑删除，未清理 `login_tokens:*`，`TokenService` 也只有按 token 删除的 `delLoginUser`。本机补丁（`revokeUserTokens`）验证后 W-05、W-07 转 XPASS，补丁见 `fixes/` |
 | F-10 | 低 | 角色/用户删除是逻辑删除，但关联表（`sys_role_menu`、`sys_user_role`）被物理删除；日后若恢复 `del_flag`，菜单授权和角色分配不会跟着回来 | R-05：删除后 `sys_role.del_flag='2'`、`sys_role_menu` 为空、列表 total=0；`SysRoleServiceImpl.deleteRoleByIds` 先删关联再逻辑删除 |
-| F-11 | 中 | 本人改密不撤销其他已登录会话：改密后旧 token 仍能通过鉴权，账号泄露后改密无法把攻击者踢下线；与 F-09（删用户不清 token）同源 | PR-06：两个 token 登录后，A 改密成功，B 调 `/getInfo` 仍为 200；`SysProfileController.updatePwd` 只对当前 `LoginUser` 调 `setLoginUser`，没有清理该用户的其他 token |
+| F-11 | 中 | 本人改密不撤销其他已登录会话：改密后旧 token 仍能通过鉴权，账号泄露后改密无法把攻击者踢下线；与 F-09（删用户不清 token）同源 | PR-06：两个 token 登录后，A 改密成功，B 调 `/getInfo` 仍为 200；`SysProfileController.updatePwd` 只对当前 `LoginUser` 调 `setLoginUser`，没有清理该用户的其他 token。本机补丁验证后 PR-06 转 XPASS |
 | F-12 | 低 | `/system/post/optionselect` 没有 `@PreAuthorize`，任意登录用户都能读取全部岗位名称/编码，对只有用户查看权限的角色也开放 | PO-07：无岗位权限的 `restricted_token` 调 list/create 均 403，optionselect 返回 200 且带全量岗位 |
 | F-13 | 低 | `GET /system/notice/{id}` 没有 `@PreAuthorize`，任意登录用户都能按 ID 读取公告标题和正文，与列表/增删改的权限控制不一致 | NO-05：无公告权限的 `restricted_token` 调 list/create/update/remove 均 403，getInfo 返回 200 且带公告内容 |
 | F-14 | 低 | 定时任务控制器的 `add`/`edit` 缺 `@Valid`，`SysJob` 上的 `@NotBlank`/`@Size` 全部不生效：空任务名能以 `''` 入库，名称超长时才在数据库层报错并返回通用「数据处理失败」；缺 cron/调用目标时抛的是底层异常文案 | JOB-02、JOB-04：空名新增返回 200 且 `job_name=''`；缺 cron 返回 `cronExpression cannot be null`；缺目标返回 `Cannot load from object array ...`；65 字名称返回「数据处理失败，请联系管理员」 |
@@ -476,9 +477,9 @@
 - F-06：调用方按「创建后单独保存数据权限」的两步流程实现；文档中标注 `POST /system/role` 不处理 `deptIds`，或让接口在收到 `dataScope=2` 时校验部门列表。
 - F-07：给 `password` 加 `@NotBlank`，或对空密码返回「密码不能为空」；全局异常处理避免把底层异常文本直接回显。
 - F-08：对 `pageSize` 设上限（如 500）并给默认值，`pageSize<=0` 时回退默认分页；如需「超界返回空页」，关闭 `reasonable`。
-- F-09：删除、停用、重置密码时同步清理该用户的登录缓存（需按 userId 找到 token 后调用 `delLoginUser`，或维护 userId→token 索引）；也可在鉴权过滤器中校验账号状态与 `del_flag`。前端「强制退出」按钮只是弥补手段，不能替代服务端撤销。
+- F-09：删除、停用、重置密码时同步清理该用户的登录缓存（需按 userId 找到 token 后调用 `delLoginUser`，或维护 userId→token 索引）；也可在鉴权过滤器中校验账号状态与 `del_flag`。前端「强制退出」按钮只是弥补手段，不能替代服务端撤销。本机已实现「扫描 `login_tokens:*` + 按 userId 删除」，见 `fixes/F-09-F-11-token-revocation.patch`。
 - F-10：若需要「可恢复删除」，关联表也应保留或做级联软删；否则在运维手册里明确「恢复角色后需重新授权菜单」。当前逻辑删除的判断以 `del_flag='0'` 为准，手工恢复时别漏掉关联表。
-- F-11：改密时同步清理该用户的其他登录 token（同 F-09，需要 userId→token 索引），或提供「退出所有设备」；当前只能由管理员到在线用户页逐个强制下线。
+- F-11：改密时同步清理该用户的其他登录 token（同 F-09，需要 userId→token 索引），或提供「退出所有设备」；当前只能由管理员到在线用户页逐个强制下线。本机补丁保留当前会话、吊销其余会话，见 `fixes/`。
 - F-12：确认 `optionselect` 是否是刻意开放给用户表单；若不需要，补 `system:post:list` 或单独权限，并给只有用户管理权限的角色显式授权岗位下拉。
 - F-13：确认公告详情是否应当对无 `system:notice:list` 权限的用户开放（前台公告展示可能需要读权限）；若不需要，补 `@PreAuthorize("@ss.hasPermi('system:notice:query')")`，或单独提供一个只读接口给前台使用。
 - F-14：给 `add`/`edit` 的 `@RequestBody` 加 `@Valid`，让 `@NotBlank`/`@Size` 生效；`misfirePolicy`/`concurrent`/`status` 也可补 `@Pattern` 约束；全局异常处理避免把 `StringUtils.split(null)` 这类底层异常原文回显。

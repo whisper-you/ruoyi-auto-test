@@ -95,10 +95,10 @@ P0 只给「上线前必须修」：F-01、F-09、F-11、F-22。F-02 列在 P1�
 | 编号 | F-09 |
 | 严重程度 | 中 |
 | 优先级 | P0 |
-| 状态 | 待修复（用例以 `xfail` 记录现状） |
+| 状态 | 已验证修复（本地补丁；上游未合入，CI 仍按 `xfail` 记录） |
 | 发现版本 | RuoYi-Vue 3.9.3 |
 | 发现日期 | 2026-12-16 |
-| 关联用例 | W-05 |
+| 关联用例 | W-05、W-07 |
 | 环境 | 本机后端 + Redis 7 |
 
 **前置条件**：账号 A 已登录，持有一个有效 token；管理员账号在线。
@@ -118,9 +118,51 @@ P0 只给「上线前必须修」：F-01、F-09、F-11、F-22。F-02 列在 P1�
 
 **影响范围**：封禁、删除都挡不住已登录会话；安全事件中「立即踢下线」无法实现，只能去在线用户页逐个强制下线（F-09 与 F-11 是同一根因的两个入口）。
 
-**建议修复**：删除、停用、重置密码时同步清理该用户的所有 token（需维护 userId → token 的索引，或在 `login_tokens:*` 上按 `LoginUser.userId` 扫描）；也可以在鉴权过滤器里校验账号状态与 `del_flag`，用一次查询换即时生效。
+**建议修复**：删除、停用、重置密码时同步清理该用户的所有 token（需维护 userId → token 的索引，或在 `login_tokens:*` 上按 `LoginUser.userId` 扫描）；也可以在鉴权过滤器里校验账号状态与 `del_flag`，用一次查询换即时生效。本机已按「扫描 + 删除会话 key」实现并验证，补丁见 [fixes/F-09-F-11-token-revocation.patch](fixes/F-09-F-11-token-revocation.patch)。
 
-**回归方式**：W-05 保持 `xfail(strict=False)`，修复后会自动转为 XPASS；同时删掉用例里的 xfail 标记。
+**回归方式**：W-05、W-07 保持 `xfail(strict=False)`，修复后会自动转为 XPASS；同时删掉用例里的 xfail 标记。
+
+**修复验证（2026-12-16，本机）**
+- `TokenService` 新增 `revokeUserTokens(userId, keepToken)`：遍历 `login_tokens:*`，删掉该用户的会话 key。鉴权过滤器每次请求都从 Redis 取 `LoginUser`，key 一删立即 401，不用等 JWT 过期。
+- 调用点四处：删除用户、停用用户、管理员重置密码（`SysUserController`）；本人改密（`SysProfileController`）保留当前 token，避免本人被当场踢下线（F-11 的另一半）。
+- W-05 普通运行 `1 xpassed`，`--runxfail` 下 `1 passed`；新增 W-07（停用后旧 token 失效）`1 xpassed`；PR-06（F-11）`1 xpassed`。
+- 全量接口层无回归：`179 passed, 4 xpassed in 49.01s`；UI 层 `8 passed in 32.11s`。管理员重置密码这条路径没有现成用例，用临时脚本确认旧 token 返回 401 后即删除。
+- CI 仍构建上游原版，W-05、W-07、PR-06 在 CI 中记为 `xfailed`；应用步骤见 [fixes/README.md](fixes/README.md)。
+
+### F-11 本人修改密码不撤销其他已登录会话
+
+| 字段 | 内容 |
+|---|---|
+| 编号 | F-11 |
+| 严重程度 | 中 |
+| 优先级 | P0 |
+| 状态 | 已验证修复（本地补丁；上游未合入，CI 仍按 `xfail` 记录） |
+| 发现版本 | RuoYi-Vue 3.9.3 |
+| 发现日期 | 2026-12-16 |
+| 关联用例 | PR-06 |
+| 环境 | 本机后端 + Redis 7 |
+
+**前置条件**：账号 A 在两处登录，持有 token_a、token_b。
+
+**复现步骤**
+1. 用 token_a 调 `PUT /system/user/profile/updatePwd` 修改密码。
+2. 用 token_b 调 `GET /getInfo`。
+
+**期望结果**：第 2 步返回 401——密码已变，其他会话应被撤销。
+
+**实际结果**：第 2 步返回 200。只有重新登录才会因新密码生效而被拦，已登录的会话可以继续用到 token 过期（默认 30 分钟）。
+
+**证据**
+- 用例 PR-06（`xfail`）：改密后 token_b 调 `/getInfo` 仍为 200。
+- 代码：`SysProfileController.updatePwd` 只刷新当前 `loginUser` 的缓存，不清理同一用户的其他 `login_tokens:*`。
+
+**影响范围**：密码泄露后的补救动作无效——攻击者会话不受改密影响，只能靠管理员去在线用户页手动踢人。
+
+**建议修复**：与 F-09 同源，改密后吊销该用户的全部会话、保留当前 token（否则本人也会被踢下线）。补丁见 [fixes/F-09-F-11-token-revocation.patch](fixes/F-09-F-11-token-revocation.patch)。
+
+**回归方式**：PR-06 去掉 xfail，断言 token_b 返回 401、token_a 仍可用。
+
+**修复验证（2026-12-16，本机）**：与 F-09 同一补丁。PR-06 普通运行 `1 xpassed`；`--runxfail` 下 PASSED；全量 `179 passed, 4 xpassed in 49.01s`。
 
 ### F-08 分页参数无上限，单请求可拉全表
 
@@ -278,9 +320,9 @@ P0 只给「上线前必须修」：F-01、F-09、F-11、F-22。F-02 列在 P1�
 | F-06 | `POST /system/role` 静默忽略 `deptIds`，自定义数据范围实际为空 | 低 | P1 | 待修复 | D-01 |
 | F-07 | 新增用户不传密码时抛底层异常 `rawPassword cannot be null` | 低 | P2 | 待修复 | V-08 |
 | F-08 | 分页参数无上限，单请求可拉全表 | 中 | P1 | 待修复 | V-09 ~ V-11 |
-| F-09 | 删除/停用用户不撤销已签发 token | 中 | P0 | 待修复（xfail） | W-05 |
+| F-09 | 删除/停用用户不撤销已签发 token | 中 | P0 | 已验证修复（本地补丁，CI 仍 xfail） | W-05、W-07 |
 | F-10 | 角色/用户逻辑删除但关联表物理删除，恢复后权限丢失 | 低 | P2 | 待修复 | R-05 |
-| F-11 | 本人改密不撤销其他已登录会话 | 中 | P0 | 待修复（xfail） | PR-06 |
+| F-11 | 本人改密不撤销其他已登录会话 | 中 | P0 | 已验证修复（本地补丁，CI 仍 xfail） | PR-06 |
 | F-12 | `/system/post/optionselect` 缺少权限注解 | 低 | P2 | 待修复 | PO-07 |
 | F-13 | `GET /system/notice/{id}` 缺少权限注解 | 低 | P2 | 待修复 | NO-05 |
 | F-14 | 定时任务控制器缺 `@Valid`，空任务名可入库 | 低 | P2 | 待修复 | JOB-02、JOB-04 |
@@ -297,14 +339,14 @@ P0 只给「上线前必须修」：F-01、F-09、F-11、F-22。F-02 列在 P1�
 
 ## 5. 状态与回归约定
 
-缺陷修复后用用例判定，不靠人工点一遍。`xfail(strict=False)` 与缺陷一一对应：修好后从 `xfailed` 变成 `XPASS`，不会把构建打红，但会在报告里显式列出。当前 F-22 已在本地补丁上转为 XPASS（见 [fixes/](fixes/)），上游原版仍让 CI 记录为 `xfailed`；剩下 W-05、PR-06 两条对应 F-09 / F-11，等上游修复后用同样方式验证。
+缺陷修复后用用例判定，不靠人工点一遍。`xfail(strict=False)` 与缺陷一一对应：修好后从 `xfailed` 变成 `XPASS`，不会把构建打红，但会在报告里显式列出。当前 F-22、F-09、F-11 三条已在本地补丁上转为 XPASS（见 [fixes/](fixes/)），上游原版仍让 CI 记录为 `xfailed`；P0 里只剩 F-01（默认角色权限过大）没有对应用例，靠 SQL 与页面复核。
 
 ```powershell
 # 回归已确认缺陷
-.\.venv\Scripts\python.exe -m pytest tests/test_user_lifecycle.py::test_deleted_user_token_is_rejected tests/test_profile.py::test_update_password_revokes_other_sessions tests/test_robustness.py::test_concurrent_duplicate_username -q
+.\.venv\Scripts\python.exe -m pytest tests/test_user_lifecycle.py::test_deleted_user_token_is_rejected tests/test_user_lifecycle.py::test_disabled_user_token_is_rejected tests/test_profile.py::test_update_password_revokes_other_sessions tests/test_robustness.py::test_concurrent_duplicate_username -q
 
 # 回归分页与重复提交
 .\.venv\Scripts\python.exe -m pytest tests/test_input_validation.py tests/test_robustness.py -q
 ```
 
-关闭标准：对应用例通过（或从 XPASS 转 PASS 并删掉 xfail 标记），且按「复现步骤」手工复核一次现象消失。F-22 已按这个流程走完：补丁应用后 RO-07 转 XPASS，`--runxfail` 下 PASSED，全量 179 passed / 2 xfailed / 1 xpassed。上游若依发布新版本时，先按本文件重跑一遍重点缺陷，再决定是否保留对应条目。
+关闭标准：对应用例通过（或从 XPASS 转 PASS 并删掉 xfail 标记），且按「复现步骤」手工复核一次现象消失。F-22、F-09、F-11 已按这个流程走完：补丁应用后对应用例转 XPASS，`--runxfail` 下 PASSED，全量 179 passed / 4 xpassed。上游若依发布新版本时，先按本文件重跑一遍重点缺陷，再决定是否保留对应条目。

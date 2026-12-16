@@ -4,7 +4,7 @@
 [![ui-test](https://github.com/whisper-you/ruoyi-auto-test/actions/workflows/ui-test.yml/badge.svg)](https://github.com/whisper-you/ruoyi-auto-test/actions/workflows/ui-test.yml)
 [![Allure 报告](https://img.shields.io/badge/Allure-在线报告-brightgreen)](https://whisper-you.github.io/ruoyi-auto-test/)
 
-基于 **RuoYi-Vue（若依）真实系统** 的自动化测试项目：pytest + requests + Playwright + PyMySQL + Redis + Locust + Allure，接口层 182 条（含 12 条 JSON Schema 契约校验）+ 浏览器端到端 8 条 + Locust 性能基线。
+基于 **RuoYi-Vue（若依）真实系统** 的自动化测试项目：pytest + requests + Playwright + PyMySQL + Redis + Locust + Allure，接口层 183 条（含 12 条 JSON Schema 契约校验）+ 浏览器端到端 8 条 + Locust 性能基线。
 
 与常见的「公开 Demo 站点」不同，被测系统是本地完整部署的若依 3.9.3（Spring Boot 3 + MySQL 8 + Redis 7 + Vue 3），因此测试不仅能断言接口返回、直连数据库和缓存验证数据一致性，还能在真实浏览器里验证菜单、按钮、路由的裁剪是否与后端权限一致。
 
@@ -77,7 +77,7 @@ ruoyi-auto-test/
 ├── TEST_DESIGN.md              # 测试设计：范围、风险优先级、用例清单
 ├── TEST_REPORT.md              # 测试报告：结论、执行结果、缺陷分析、性能基线
 ├── DEFECTS.md                  # 缺陷单：模板、6 份完整单、24 条全量索引、回归约定
-├── fixes/                      # 缺陷修复验证：F-22 补丁、应用与回滚步骤、回归记录
+├── fixes/                      # 缺陷修复验证：F-22 索引补丁、F-09/F-11 源码补丁、应用与回归记录
 ├── pytest.ini                  # 标记定义
 ├── .github/workflows/test.yml  # 接口 CI：起 MySQL/Redis + 构建若依 + 跑用例
 └── .github/workflows/ui-test.yml # UI CI：手动/定时起前端 + Chromium 跑 8 条
@@ -228,5 +228,5 @@ locust -f perf/locustfile.py
 - **UI 端到端**：验证码不 mock——拦页面自己发出的 `/dev-api/captchaImage` 响应拿 `uuid`，答案仍从 Redis 的 `captcha_codes:<uuid>` 读，测的是同一套验证码链路，只是跳过识图；登录成功后反过来断言这枚验证码已被消费。admin 登录态用 `storage_state` 在会话内复用，只有「退出登录」那条用独立上下文（logout 会把共享 token 从 Redis 删掉，复用会连累后面的用例）。用户管理一条链路走「弹窗新增 → 搜索命中 → 库里字段核对 → 页面删除 → 库里逻辑删除」，只断言接口 200 抓不到「提示成功但列表没刷新」。权限用例现场建只挂「系统管理 > 用户管理」的角色，同时验侧边栏只渲染授权菜单、`v-hasPermi` 把新增/删除按钮从 DOM 移除、直接敲 `/system/role` 落到 404——接口层的 403 证明不了前端会不会把没授权的入口画出来。
 - **接口契约（JSON Schema）**：`contracts/schemas/` 给 8 个核心接口写 Draft 2020-12 契约，`$ref` 落到 `defs.json` 的实体定义、由 `referencing.Registry` 按 `$id` 跨文件解析（不靠文件路径）。严格程度是分层的：信封层（`code`/`msg`/`data`/`rows`/`total`）`additionalProperties: false`，多一个少一个键都红；实体层（user/role/dept/post/dictData）故意宽松，后端加业务字段不打扰，但类型改错、必需字段消失会红；路由和监控这类键集固定的 VO 整棵树严格。另有 3 条自测故意改坏真实响应（类型、多余字段、缺必需字段），证明契约真会拦——把 `user_list.json` 里 `total` 的 `integer` 改成 `string`，`test_user_list_contract` 立刻报 `total: 2 is not of type 'string'`，其余用例不受影响。和已有的值断言正好互补：加字段不假红，悄悄改类型不假绿。
 - **性能基线（Locust）**：按「一个管理员在后台干活」建模，不拿单接口刷总量——打开用户管理页要连发列表 + 部门树 + 角色下拉三个请求，算一个任务；权重按真实使用频度给（用户页 5 / 字典 3 / 搜索 2 / 首页 1 / 角色 1 / 监控 1），中间留 0.5~1.5 秒思考时间。写接口一律不压：造出来的数据要清理，并发新增还会撞上 F-22。登录不绕过验证码，压的是完整链路。`/monitor/server` 单独打 `monitor` 标签——它服务端固定 sleep 1 秒采样 CPU，不排除会把整体 P95 顶到一千多毫秒，掩盖业务接口的真实表现。阈值写在 `quitting` 事件里、以退出码体现（`PERF_MAX_*` 可覆盖），想接 CI 直接接。
-- **缺陷闭环**：F-22 的修复补丁放在 `fixes/`（生成列 + 唯一索引，只约束未删除账号）。应用后 RO-07 从 `xfail` 转 `XPASS`，`--runxfail` 下 PASSED；CI 仍针对上游原版，保持 `xfailed`，两种情况都不会把构建打红。
+- **缺陷闭环**：`fixes/` 里放两类补丁——F-22 用 SQL（生成列 + 唯一索引，只约束未删除账号），F-09/F-11 用 Java（`TokenService.revokeUserTokens` 在删除、停用、重置密码、本人改密四个入口清会话）。应用后 RO-07、W-05、W-07、PR-06 共 4 条用例从 `xfail` 转 `XPASS`，`--runxfail` 下 PASSED；CI 仍针对上游原版，保持 `xfailed`，两种情况都不会把构建打红。
 - **三层断言**：接口契约 → 数据库 → 缓存，见 [TEST_DESIGN.md](TEST_DESIGN.md)。

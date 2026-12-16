@@ -98,6 +98,22 @@ def test_disable_then_enable_via_api(client, db, token, user_factory):
     assert _login(client, user)["code"] == 200
 
 
+@allure.story("停用与启用")
+@allure.title("停用用户后，已签发的 token 同时失效（已知问题 F-09）")
+@pytest.mark.xfail(
+    strict=False,
+    reason="若依停用用户不清 token：旧 token 在过期前仍能通过鉴权，和删除是同一个缺口",
+)
+def test_disabled_user_token_is_rejected(client, token, user_factory):
+    user = user_factory()
+    user_token = _login(client, user)["token"]
+
+    assert client.change_user_status(token, user["userId"], "1").json()["code"] == 200
+
+    body = client.get_info(user_token).json()
+    assert body["code"] == 401
+
+
 @allure.story("重置密码")
 @allure.title("重置密码后旧密码失效、新密码可登录")
 def test_reset_password_switches_credential(client, db, token, user_factory):
