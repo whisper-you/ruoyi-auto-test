@@ -54,7 +54,28 @@ docker exec -e MYSQL_PWD=123456 ruoyi-mysql mysql -uroot ry-vue -e "INSERT IGNOR
 
 ### 验证方式
 
-脚本执行后核对两项：`remaining_write_perms` 为 0；用一个只挂「普通角色」的新账号登录，`POST /system/user` 应返回 403，`GET /system/user/list` 仍为 200。本机尚未执行这一步，执行记录待补。
+脚本执行后核对两项：`remaining_write_perms` 为 0；用一个只挂「普通角色」的新账号登录，`POST /system/user` 应返回 403，`GET /system/user/list` 仍为 200。
+
+### 验证结果（2026-12-16，本机）
+
+脚本执行输出：
+
+```text
+remaining_write_perms
+0
+read_grants
+38
+```
+
+85 条授权减去 47 条写权限，剩 38 条只读授权。用一个只挂「普通角色」（`roleIds=[2]`）的新账号登录，`getInfo` 返回 32 个权限，全部是 `*:list` / `*:query` / `tool:gen:preview` 一类只读项，没有任何 `:add`、`:edit`、`:remove`、`:resetPwd`、`:export`、`:code`：
+
+```text
+PERMS 32 ['monitor:cache:list', 'monitor:druid:list', ... 'system:user:list', 'system:user:query', 'tool:gen:preview']
+CREATE_CODE 403 没有权限，请联系管理员授权
+1 passed in 0.61s
+```
+
+全量接口层无回归：`179 passed, 4 xpassed in 47.36s`。
 
 ## 补丁二：F-09 / F-11 会话吊销（Java）
 
