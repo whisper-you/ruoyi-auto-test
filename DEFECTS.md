@@ -270,7 +270,7 @@ P0 只给「上线前必须修」：F-01、F-09、F-11、F-22。F-02 列在 P1�
 **修复验证（2026-12-16，本机）**
 - 应用补丁后 `show index from sys_user` 出现 `uk_sys_user_name_active`，生成列在 `del_flag='0'` 时取 `user_name`、删除后为 `NULL`。
 - RO-07 普通运行：`1 xpassed in 0.49s`；`--runxfail` 下：`1 passed in 0.40s`。
-- 全量接口层无回归：`179 passed, 2 xfailed, 1 xpassed in 46.52s`。
+- 全量接口层无回归：`179 passed, 4 xpassed in 49.01s`（含 F-09/F-11 补丁后的基线）。
 - CI 仍从上游 SQL 建库、不含补丁，因此 RO-07 在 CI 里保持 `xfailed`；应用与回滚步骤见 [fixes/README.md](fixes/README.md)。
 
 ### F-23 在线用户列表存在 TOCTOU 空指针，接口偶发 500

@@ -78,7 +78,7 @@
 
 **修复验证（报告出具后）**：三条缺陷都写了补丁并在本机验证。F-22 用生成列 + 唯一索引（`fixes/F-22-unique-user-name.sql`）；F-09 / F-11 用 `TokenService.revokeUserTokens` 在删除、停用、重置密码、本人改密四个入口清理该用户的 `login_tokens:*`，本人改密保留当前会话（`fixes/F-09-F-11-token-revocation.patch`）。打补丁后 RO-07、W-05、W-07、PR-06 全部由 `xfailed` 转 `XPASS`，`--runxfail` 下 PASSED，全量变为 179 passed / 4 xpassed。合并后接口层为 183 条：179 条基准用例 + 4 条已修复缺陷的回归用例。CI 仍针对上游原版，流水线记录保持 `xfailed`。
 
-**CI**：接口层全量已在 GitHub Actions 跑通（run 49795174107，commit `3e4d6cc`，182 条：179 通过 + 3 预期失败，43.26 秒）。UI 8 条走独立 workflow `ui-test.yml`（手动 + 每晚定时，run 49797675430，8 passed / 36.77 秒），不随 push 触发；性能层同样不进 CI，数字以本文件为准。
+**CI**：接口层全量已在 GitHub Actions 跑通（run 49829709147，commit `ab32b78`，183 条：179 通过 + 4 预期失败，34.29 秒）。UI 8 条走独立 workflow `ui-test.yml`（手动 + 每晚定时，run 49797675430，8 passed / 36.77 秒），不随 push 触发；性能层同样不进 CI，数字以本文件为准。
 
 ## 5. 缺陷统计与分析
 
