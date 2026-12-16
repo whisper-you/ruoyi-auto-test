@@ -392,7 +392,7 @@
 - 并行执行是本地加速手段，不作为通过标准：`pytest -n 4` 约 20 秒（串行约 49 秒），结果 173 passed + 3 skipped + 3 xfail；CI 仍用串行，避免多 worker 抢同一个 Redis/MySQL 带来的偶发红。
 - 在线用户 3 条在 `-n` 下整体跳过：该接口依赖全局会话快照，任何 worker 同时登录或强退都可能触发 F-23 的 NPE，跳过比偶发红灯更诚实。
 - 残留兜底校验只有在整轮结束、主进程里跑才准确；单独跑某个文件时也同样生效（干净时无输出，脏数据会打印 `RESIDUE` 并返回非零退出码）。
-- UI 用例需要前端跑在 80 端口（`.\scripts\start-env.ps1 -WithFrontend`）。CI 目前只跑接口层，UI 未接入 workflow——接的话要加前端构建，大约多 3~5 分钟，单独开一条 workflow 更合适。
+- UI 用例本机需要前端跑在 80 端口（`.\scripts\start-env.ps1 -WithFrontend`）。CI 里由独立的 `ui-test.yml` 跑：起 Vite 并覆盖到 8081 端口（runner 非 root 绑不了 80），只装 Chromium，手动触发 + 每晚定时，不随 push 跑——首次已通过（run 49797675430，8 条 36.77 秒）。
 - 新建账号（`pwd_update_date` 为空且 `sys.account.initPasswordModify=1`）每次登录都会弹「您的密码还是初始密码」的全屏遮罩，不关掉后面所有点击都会被挡住；`wait_logged_in` 默认替用例关掉它，只有 UI-03 专门断言它。
 - UI 用例建的账号同样以 `auto_ui_` 开头，走 `ui_user` 的 teardown「接口删除 + SQL 物理删除」，纳入残留兜底校验；页面登录留下的 `login_tokens` 由 `user_factory` 按 userName 扫掉。
 - UI 只覆盖登录、用户管理、权限渲染三条主线，角色/菜单/字典等页面仍只有接口层；不做视觉回归（截图比对）和浏览器兼容性矩阵，固定 Chromium 无头。

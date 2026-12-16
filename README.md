@@ -1,6 +1,7 @@
 # ruoyi-auto-test
 
 [![api-test](https://github.com/whisper-you/ruoyi-auto-test/actions/workflows/test.yml/badge.svg)](https://github.com/whisper-you/ruoyi-auto-test/actions/workflows/test.yml)
+[![ui-test](https://github.com/whisper-you/ruoyi-auto-test/actions/workflows/ui-test.yml/badge.svg)](https://github.com/whisper-you/ruoyi-auto-test/actions/workflows/ui-test.yml)
 [![Allure 报告](https://img.shields.io/badge/Allure-在线报告-brightgreen)](https://whisper-you.github.io/ruoyi-auto-test/)
 
 基于 **RuoYi-Vue（若依）真实系统** 的自动化测试项目：pytest + requests + Playwright + PyMySQL + Redis + Locust + Allure，接口层 182 条（含 12 条 JSON Schema 契约校验）+ 浏览器端到端 8 条 + Locust 性能基线。
@@ -77,14 +78,15 @@ ruoyi-auto-test/
 ├── TEST_REPORT.md              # 测试报告：结论、执行结果、缺陷分析、性能基线
 ├── DEFECTS.md                  # 缺陷单：模板、6 份完整单、24 条全量索引、回归约定
 ├── pytest.ini                  # 标记定义
-└── .github/workflows/test.yml  # CI：起 MySQL/Redis + 构建若依 + 跑用例
+├── .github/workflows/test.yml  # 接口 CI：起 MySQL/Redis + 构建若依 + 跑用例
+└── .github/workflows/ui-test.yml # UI CI：手动/定时起前端 + Chromium 跑 8 条
 ```
 
 ## 前置条件
 
 1. Docker Desktop 已启动，MySQL（3306，root/123456，库 `ry-vue`）与 Redis（6379）容器在运行。
 2. 若依后端已启动：http://localhost:8080 可访问 `/captchaImage`。
-3. 跑 UI 用例（`pytest ui`）时还需要前端：http://localhost 能打开登录页，用 `.\scripts\start-env.ps1 -WithFrontend` 一起拉起。只跑接口层不需要前端。
+3. 跑 UI 用例（`pytest ui`）时还需要前端：http://localhost 能打开登录页，用 `.\scripts\start-env.ps1 -WithFrontend` 一起拉起。只跑接口层不需要前端。CI 里这批用例由 `.github/workflows/ui-test.yml` 跑，Vite 端口覆盖到 8081。
 4. 上传用例要求后端的 `ruoyi.profile` 可写，默认是 `D:/ruoyi/uploadPath`。本机没有 D 盘时，先映射一个临时盘再跑上传用例（重启后失效），或者启动后端时加 `--ruoyi.profile=<可写目录>`；CI 的 Linux 会把它当相对路径，无需额外配置。
 
 ```powershell
