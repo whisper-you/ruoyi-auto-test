@@ -6,3 +6,7 @@ PyMySQL==1.1.2
 redis==7.4.0
 cryptography==51.0.1
 openpyxl==3.1.5
+
+# UI 层（pytest ui）
+playwright==1.66.0
+pytest-playwright==0.10.0

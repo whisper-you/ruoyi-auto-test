@@ -43,11 +43,17 @@ foreach ($name in @("ruoyi-mysql", "ruoyi-redis")) {
 Write-Host "MySQL/Redis 容器已启动，等待就绪..."
 
 $deadline = (Get-Date).AddSeconds(60)
+# 探测期间容忍 stderr：$ErrorActionPreference = "Stop" 会把原生命令的 stderr 当成终止错误，
+# MySQL 还没起完时脚本会直接崩掉而不是重试。另外主机参数必须加引号，
+# 否则 PowerShell 会把 -h127.0.0.1 截断成 -h127。
+$ErrorActionPreference = 'Continue'
 do {
-    docker exec ruoyi-mysql mysqladmin ping -h127.0.0.1 -uroot -p123456 *> $null
+    # 密码走 MYSQL_PWD 而不是 -p：-p 会把「command line interface can be insecure」写到 stderr
+    docker exec -e MYSQL_PWD=123456 ruoyi-mysql mysqladmin ping '-h127.0.0.1' -uroot *> $null
     $mysqlReady = ($LASTEXITCODE -eq 0)
     if (-not $mysqlReady) { Start-Sleep -Seconds 2 }
 } while (-not $mysqlReady -and (Get-Date) -lt $deadline)
+$ErrorActionPreference = 'Stop'
 if (-not $mysqlReady) { throw "MySQL 60 秒内未就绪。" }
 
 $redisPong = docker exec ruoyi-redis redis-cli ping

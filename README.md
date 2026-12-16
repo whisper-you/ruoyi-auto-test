@@ -3,9 +3,9 @@
 [![api-test](https://github.com/whisper-you/ruoyi-auto-test/actions/workflows/test.yml/badge.svg)](https://github.com/whisper-you/ruoyi-auto-test/actions/workflows/test.yml)
 [![Allure 报告](https://img.shields.io/badge/Allure-在线报告-brightgreen)](https://whisper-you.github.io/ruoyi-auto-test/)
 
-基于 **RuoYi-Vue（若依）真实系统** 的接口自动化测试项目：pytest + requests + PyMySQL + Redis + Allure，共 170 条用例。
+基于 **RuoYi-Vue（若依）真实系统** 的自动化测试项目：pytest + requests + Playwright + PyMySQL + Redis + Allure，接口层 170 条 + 浏览器端到端 8 条。
 
-与常见的「公开 Demo 站点」不同，被测系统是本地完整部署的若依 3.9.3（Spring Boot 3 + MySQL 8 + Redis 7），因此测试不仅能断言接口返回，还能直连数据库和缓存验证数据一致性。
+与常见的「公开 Demo 站点」不同，被测系统是本地完整部署的若依 3.9.3（Spring Boot 3 + MySQL 8 + Redis 7 + Vue 3），因此测试不仅能断言接口返回、直连数据库和缓存验证数据一致性，还能在真实浏览器里验证菜单、按钮、路由的裁剪是否与后端权限一致。
 
 ## 技术栈
 
@@ -17,6 +17,7 @@
 | 数据库断言 | PyMySQL（直连 `ry-vue` 库） |
 | 缓存断言 | redis-py（读验证码、清登录失败计数） |
 | 文件断言 | openpyxl（读导出 xlsx、往导入模板里填数据） |
+| UI 自动化 | Playwright 1.66 + pytest-playwright（Chromium 无头） |
 | 被测系统 | RuoYi-Vue 3.9.3（Docker 起 MySQL/Redis，后端 jar，前端 Vite） |
 
 ## 目录结构
@@ -52,6 +53,12 @@ ruoyi-auto-test/
 │   ├── test_upload.py          # 通用上传/头像/资源下载（12 条）
 │   ├── test_robustness.py      # 畸形请求、重复提交、并发写（7 条，1 条 xfail）
 │   └── test_oper_log.py        # 操作日志落库/导出/删除/清空（4 条）
+├── ui/                         # 浏览器端到端，`pytest ui` 单独跑
+│   ├── helpers.py              # 验证码桥接、登录提交、表格/提示/弹窗动作
+│   ├── conftest.py             # admin 登录态复用、任意账号现场登录、页面建号清理
+│   ├── test_login_ui.py        # 真实验证码、错误验证码、初始密码提示、退出登录（4 条）
+│   ├── test_user_crud_ui.py    # 弹窗新增到删除的全链路、必填校验拦住请求（2 条）
+│   └── test_permission_ui.py   # 菜单/按钮/路由三处收窄（2 条）
 ├── scripts/
 │   ├── start-env.ps1           # 一键起环境：容器 + 后端（可选前端）
 │   └── stop-env.ps1            # 停后端/前端（可选停容器）
@@ -64,7 +71,8 @@ ruoyi-auto-test/
 
 1. Docker Desktop 已启动，MySQL（3306，root/123456，库 `ry-vue`）与 Redis（6379）容器在运行。
 2. 若依后端已启动：http://localhost:8080 可访问 `/captchaImage`。
-3. 上传用例要求后端的 `ruoyi.profile` 可写，默认是 `D:/ruoyi/uploadPath`。本机没有 D 盘时，先映射一个临时盘再跑上传用例（重启后失效），或者启动后端时加 `--ruoyi.profile=<可写目录>`；CI 的 Linux 会把它当相对路径，无需额外配置。
+3. 跑 UI 用例（`pytest ui`）时还需要前端：http://localhost 能打开登录页，用 `.\scripts\start-env.ps1 -WithFrontend` 一起拉起。只跑接口层不需要前端。
+4. 上传用例要求后端的 `ruoyi.profile` 可写，默认是 `D:/ruoyi/uploadPath`。本机没有 D 盘时，先映射一个临时盘再跑上传用例（重启后失效），或者启动后端时加 `--ruoyi.profile=<可写目录>`；CI 的 Linux 会把它当相对路径，无需额外配置。
 
 ```powershell
 subst D: "C:\Users\27860\Desktop\my-project\自动化测试\ruoyi-upload"
@@ -124,6 +132,7 @@ pytest -m system    # 菜单/角色/部门/岗位/公告、字典/参数、定�
 pytest -m log       # 操作日志、登录日志
 pytest -m robustness # 畸形请求、重复提交与并发写
 pytest -m api       # 全部接口用例
+pytest ui           # 浏览器端到端 8 条（需前端在 80 端口）
 ```
 
 本地想跑快一点可以开并行（`--dist loadgroup` 已写在 `pytest.ini` 里，会互相踩日志/公告/代码生成的用例各自钉在一个 worker 上；在线用户的 3 条在并行下自动跳过）：
@@ -142,6 +151,7 @@ pytest -n 4
 | `MYSQL_USER` / `MYSQL_PASSWORD` | `root` / `123456` | 数据库账号 |
 | `MYSQL_DATABASE` | `ry-vue` | 库名 |
 | `REDIS_HOST` / `REDIS_PORT` | `127.0.0.1` / `6379` | 缓存 |
+| `RUOYI_UI_BASE_URL` | `http://localhost` | UI 用例访问的前端地址（Vite 默认 80 端口） |
 
 ## 设计要点
 
@@ -170,4 +180,5 @@ pytest -n 4
 - **健壮性与并发**：畸形 JSON、错误 Content-Type、未知字段、非数字分页参数逐一验证，断言的是「返回可预期的错误体」而不是白屏；重复提交和并发写不看接口 code，直接查库——同一请求连发两次会写两条（F-20），4 个线程同时建同名账号全部成功（F-22，xfail 记录），两个请求同时改同一用户是后写覆盖。并行跑全量时还顺带暴露了两个服务端问题：`/monitor/online/list` 的 TOCTOU 空指针（F-23）和代码生成并发导入的 MySQL 死锁（F-24）。
 - **数据零残留**：`user_factory` / `role_factory` / `dept_factory` / `post_factory` / `notice_factory` / `job_factory` / `gen_source` 创建的数据在 teardown 中接口删除 + SQL 物理删除，关联表（含 `sys_notice_read`、`sys_job_log`、`gen_table_column`）一并清理，临时业务表直接 drop，上传的文件按 `uploaded_files` 从磁盘删掉；账号清理还会按 userName 删掉残留的 `login_tokens:*`（导入账号同样处理），避免已删用户的会话继续出现在在线用户列表里。整轮结束时 `pytest_sessionfinish` 再按前缀扫一遍数据库和上传目录，有残留就打印 `RESIDUE ...` 并让退出码变 1。
 - **并行执行**：`pytest -n 4` 本地约 20 秒（串行约 49 秒）。代价是共享状态会打架，所以 `pytest.ini` 设了 `--dist loadgroup`，操作/登录日志（有全局 `clean`）、公告（`unreadCount` 是全站聚合值）、代码生成（并发导入死锁）各自成组；在线用户依赖全局会话快照，`-n` 下整体跳过，串行跑法（CI）覆盖。CI 仍用串行，并行只作本地加速。
+- **UI 端到端**：验证码不 mock——拦页面自己发出的 `/dev-api/captchaImage` 响应拿 `uuid`，答案仍从 Redis 的 `captcha_codes:<uuid>` 读，测的是同一套验证码链路，只是跳过识图；登录成功后反过来断言这枚验证码已被消费。admin 登录态用 `storage_state` 在会话内复用，只有「退出登录」那条用独立上下文（logout 会把共享 token 从 Redis 删掉，复用会连累后面的用例）。用户管理一条链路走「弹窗新增 → 搜索命中 → 库里字段核对 → 页面删除 → 库里逻辑删除」，只断言接口 200 抓不到「提示成功但列表没刷新」。权限用例现场建只挂「系统管理 > 用户管理」的角色，同时验侧边栏只渲染授权菜单、`v-hasPermi` 把新增/删除按钮从 DOM 移除、直接敲 `/system/role` 落到 404——接口层的 403 证明不了前端会不会把没授权的入口画出来。
 - **三层断言**：接口契约 → 数据库 → 缓存，见 [TEST_DESIGN.md](TEST_DESIGN.md)。
