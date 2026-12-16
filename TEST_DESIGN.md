@@ -369,7 +369,7 @@
 ## 7. 已知限制
 
 - 依赖本机若依环境（Docker 的 MySQL/Redis + 后端 jar）；CI 中通过 GitHub Actions services + 源码构建复现。
-- CI 已跑通接口层 170 条（run 49785059574，commit `523379e`：167 passed + 3 xfailed），UI 8 条不在 CI 范围内。加入契约层 12 条后本机全量为 179 passed + 3 xfailed（182 条，约 47~48 秒），待下次推送由 CI 复验。
+- CI 已跑通全量接口层 182 条（run 49795174107，commit `3e4d6cc`：179 passed + 3 xfailed，43.26 秒），含契约层 12 条；UI 8 条与性能层不在 CI 范围内。
 - 操作日志是异步写入，用例按 `oper_id` 水位 + 本次 `userName` 轮询 10 秒，不再被历史日志假绿。
 - `/system/config/configKey/{key}` 把配置值放在 `msg` 字段（Java 方法重载 `success(String)` 导致），断言按实际契约写，不按「想当然」的 `data` 写。
 - 部分断言依赖默认种子数据（admin、若依科技、sys_normal_disable），换库或改种子后会红，属预期。
