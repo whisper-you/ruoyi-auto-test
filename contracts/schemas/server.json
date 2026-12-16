@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ruoyi-auto.test/contracts/server.json",
+  "title": "GET /monitor/server 响应",
+  "description": "服务器监控。数据由 OSHI 采集，键集完全固定，所以整棵树都 additionalProperties: false。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["code", "msg", "data"],
+  "properties": {
+    "code": { "const": 200 },
+    "msg": { "type": "string" },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cpu", "jvm", "mem", "sys", "sysFiles"],
+      "properties": {
+        "cpu": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["cpuNum", "total", "sys", "used", "wait", "free"],
+          "properties": {
+            "cpuNum": { "type": "integer" },
+            "total": { "type": "number" },
+            "sys": { "type": "number" },
+            "used": { "type": "number" },
+            "wait": { "type": "number" },
+            "free": { "type": "number" }
+          }
+        },
+        "jvm": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["total", "max", "free", "usage", "used", "version", "home", "name", "startTime", "runTime", "inputArgs"],
+          "properties": {
+            "total": { "type": "number" },
+            "max": { "type": "number" },
+            "free": { "type": "number" },
+            "usage": { "type": "number" },
+            "used": { "type": "number" },
+            "version": { "type": "string" },
+            "home": { "type": "string" },
+            "name": { "type": "string" },
+            "startTime": { "type": "string" },
+            "runTime": { "type": "string" },
+            "inputArgs": { "type": "string" }
+          }
+        },
+        "mem": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["total", "used", "free", "usage"],
+          "properties": {
+            "total": { "type": "number" },
+            "used": { "type": "number" },
+            "free": { "type": "number" },
+            "usage": { "type": "number" }
+          }
+        },
+        "sys": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["computerName", "computerIp", "userDir", "osName", "osArch"],
+          "properties": {
+            "computerName": { "type": "string" },
+            "computerIp": { "type": "string" },
+            "userDir": { "type": "string" },
+            "osName": { "type": "string" },
+            "osArch": { "type": "string" }
+          }
+        },
+        "sysFiles": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["dirName", "sysTypeName", "typeName", "total", "free", "used", "usage"],
+            "properties": {
+              "dirName": { "type": "string" },
+              "sysTypeName": { "type": "string" },
+              "typeName": { "type": "string" },
+              "total": { "type": "string" },
+              "free": { "type": "string" },
+              "used": { "type": "string" },
+              "usage": { "type": "number" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

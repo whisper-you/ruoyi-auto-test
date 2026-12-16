@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ruoyi-auto.test/contracts/get_routers.json",
+  "title": "GET /getRouters 响应",
+  "description": "动态路由树。前端拿它直接注册 Vue Router，节点结构错了页面就白屏。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["code", "msg", "data"],
+  "properties": {
+    "code": { "const": 200 },
+    "msg": { "type": "string" },
+    "data": {
+      "type": "array",
+      "items": { "$ref": "defs.json#/$defs/route" }
+    }
+  }
+}

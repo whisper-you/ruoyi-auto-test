@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ruoyi-auto.test/contracts/role_list.json",
+  "title": "GET /system/role/list 响应",
+  "description": "角色分页列表，信封和用户列表同构。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["code", "msg", "total", "rows"],
+  "properties": {
+    "code": { "const": 200 },
+    "msg": { "type": "string" },
+    "total": { "type": "integer", "minimum": 0 },
+    "rows": { "type": "array", "items": { "$ref": "defs.json#/$defs/role" } }
+  }
+}

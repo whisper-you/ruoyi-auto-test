@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ruoyi-auto.test/contracts/user_list.json",
+  "title": "GET /system/user/list 响应",
+  "description": "分页表格信封 TableDataInfo：total 是总条数（不是本页条数），rows 是本页数据。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["code", "msg", "total", "rows"],
+  "properties": {
+    "code": { "const": 200 },
+    "msg": { "type": "string" },
+    "total": { "type": "integer", "minimum": 0 },
+    "rows": { "type": "array", "items": { "$ref": "defs.json#/$defs/user" } }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ruoyi-auto.test/contracts/user_detail.json",
+  "title": "GET /system/user/{userId} 响应",
+  "description": "用户详情不是单纯的 user：外层额外带 roles/roleIds/posts/postIds 四个平级键，编辑页的回显全靠它们。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["code", "msg", "data", "roleIds", "roles", "postIds", "posts"],
+  "properties": {
+    "code": { "const": 200 },
+    "msg": { "type": "string" },
+    "data": { "$ref": "defs.json#/$defs/user" },
+    "roleIds": { "type": "array", "items": { "type": "integer" } },
+    "roles": { "type": "array", "items": { "$ref": "defs.json#/$defs/role" } },
+    "postIds": { "type": "array", "items": { "type": "integer" } },
+    "posts": { "type": "array", "items": { "$ref": "defs.json#/$defs/post" } }
+  }
+}

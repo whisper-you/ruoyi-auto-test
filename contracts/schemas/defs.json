@@ -1,0 +1,176 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ruoyi-auto.test/contracts/defs.json",
+  "title": "RuoYi 实体公共定义",
+  "description": "实体层统一 additionalProperties: true —— 后端加业务字段不算破坏契约；但 required 里的必需字段和每个字段的类型是真契约，改错要红。",
+  "$defs": {
+    "idList": {
+      "type": "array",
+      "items": { "type": "integer" }
+    },
+    "dept": {
+      "type": "object",
+      "description": "SysDept。ancestors/parentId 等在很多查询里是 null，属于正常返回，不是缺陷。",
+      "additionalProperties": true,
+      "required": ["deptId", "deptName"],
+      "properties": {
+        "deptId": { "type": "integer" },
+        "parentId": { "type": ["integer", "null"] },
+        "ancestors": { "type": ["string", "null"] },
+        "deptName": { "type": "string" },
+        "orderNum": { "type": ["integer", "null"] },
+        "leader": { "type": ["string", "null"] },
+        "phone": { "type": ["string", "null"] },
+        "email": { "type": ["string", "null"] },
+        "status": { "type": ["string", "null"] },
+        "delFlag": { "type": ["string", "null"] },
+        "parentName": { "type": ["string", "null"] },
+        "children": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/dept" }
+        },
+        "params": { "type": "object" },
+        "createBy": { "type": ["string", "null"] },
+        "createTime": { "type": ["string", "null"] },
+        "updateBy": { "type": ["string", "null"] },
+        "updateTime": { "type": ["string", "null"] }
+      }
+    },
+    "role": {
+      "type": "object",
+      "description": "SysRole。flag/admin 是后端给前端用的临时标记，不保证出现，所以不列进 required。",
+      "additionalProperties": true,
+      "required": ["roleId", "roleName", "roleKey", "roleSort", "dataScope", "status"],
+      "properties": {
+        "roleId": { "type": "integer" },
+        "roleName": { "type": "string" },
+        "roleKey": { "type": "string" },
+        "roleSort": { "type": "integer" },
+        "dataScope": { "type": "string" },
+        "status": { "type": "string", "pattern": "^[01]$" },
+        "delFlag": { "type": ["string", "null"], "pattern": "^[02]$" },
+        "menuCheckStrictly": { "type": "boolean" },
+        "deptCheckStrictly": { "type": "boolean" },
+        "menuIds": { "type": ["array", "null"], "items": { "type": "integer" } },
+        "deptIds": { "type": ["array", "null"], "items": { "type": "integer" } },
+        "permissions": { "type": ["array", "null"], "items": { "type": "string" } },
+        "flag": { "type": "boolean" },
+        "admin": { "type": "boolean" },
+        "remark": { "type": ["string", "null"] },
+        "params": { "type": "object" },
+        "createBy": { "type": ["string", "null"] },
+        "createTime": { "type": ["string", "null"] },
+        "updateBy": { "type": ["string", "null"] },
+        "updateTime": { "type": ["string", "null"] }
+      }
+    },
+    "post": {
+      "type": "object",
+      "description": "SysPost。",
+      "additionalProperties": true,
+      "required": ["postId", "postCode", "postName"],
+      "properties": {
+        "postId": { "type": "integer" },
+        "postCode": { "type": "string" },
+        "postName": { "type": "string" },
+        "postSort": { "type": "integer" },
+        "status": { "type": "string", "pattern": "^[01]$" },
+        "flag": { "type": "boolean" },
+        "remark": { "type": ["string", "null"] },
+        "createBy": { "type": ["string", "null"] },
+        "createTime": { "type": ["string", "null"] },
+        "updateBy": { "type": ["string", "null"] },
+        "updateTime": { "type": ["string", "null"] }
+      }
+    },
+    "dictData": {
+      "type": "object",
+      "description": "SysDictData。注意 isDefault（Y/N 字符串）和 default（布尔）是两个不同字段，真实响应里同时存在。",
+      "additionalProperties": true,
+      "required": ["dictCode", "dictLabel", "dictValue", "dictType", "dictSort", "status", "isDefault", "default"],
+      "properties": {
+        "dictCode": { "type": "integer" },
+        "dictLabel": { "type": "string" },
+        "dictValue": { "type": "string" },
+        "dictType": { "type": "string" },
+        "dictSort": { "type": "integer" },
+        "status": { "type": "string", "pattern": "^[01]$" },
+        "isDefault": { "type": "string", "pattern": "^[YN]$" },
+        "default": { "type": "boolean" },
+        "listClass": { "type": ["string", "null"] },
+        "cssClass": { "type": ["string", "null"] },
+        "remark": { "type": ["string", "null"] },
+        "params": { "type": "object" },
+        "createBy": { "type": ["string", "null"] },
+        "createTime": { "type": ["string", "null"] },
+        "updateBy": { "type": ["string", "null"] },
+        "updateTime": { "type": ["string", "null"] }
+      }
+    },
+    "user": {
+      "type": "object",
+      "description": "SysUser。password 不参与序列化，不在这里声明；postIds/roleIds/pwdUpdateDate 为 null 是常态。",
+      "additionalProperties": true,
+      "required": ["userId", "userName", "nickName", "deptId", "status", "delFlag"],
+      "properties": {
+        "userId": { "type": "integer" },
+        "deptId": { "type": ["integer", "null"] },
+        "userName": { "type": "string" },
+        "nickName": { "type": "string" },
+        "email": { "type": ["string", "null"] },
+        "phonenumber": { "type": ["string", "null"] },
+        "sex": { "type": ["string", "null"], "pattern": "^[012]$" },
+        "avatar": { "type": ["string", "null"] },
+        "status": { "type": "string", "pattern": "^[01]$" },
+        "delFlag": { "type": "string", "pattern": "^[02]$" },
+        "loginIp": { "type": ["string", "null"] },
+        "loginDate": { "type": ["string", "null"] },
+        "pwdUpdateDate": { "type": ["string", "null"] },
+        "remark": { "type": ["string", "null"] },
+        "admin": { "type": "boolean" },
+        "dept": { "oneOf": [{ "$ref": "#/$defs/dept" }, { "type": "null" }] },
+        "roles": { "type": "array", "items": { "$ref": "#/$defs/role" } },
+        "roleId": { "type": ["integer", "null"] },
+        "roleIds": { "type": ["array", "null"], "items": { "type": "integer" } },
+        "postIds": { "type": ["array", "null"], "items": { "type": "integer" } },
+        "params": { "type": "object" },
+        "createBy": { "type": ["string", "null"] },
+        "createTime": { "type": ["string", "null"] },
+        "updateBy": { "type": ["string", "null"] },
+        "updateTime": { "type": ["string", "null"] }
+      }
+    },
+    "meta": {
+      "type": "object",
+      "description": "MetaVo。键集固定为四个；icon/link 允许 null（菜单没配图标时就是 null）。",
+      "additionalProperties": false,
+      "required": ["title", "icon", "noCache", "link"],
+      "properties": {
+        "title": { "type": "string" },
+        "icon": { "type": ["string", "null"] },
+        "noCache": { "type": "boolean" },
+        "link": { "type": ["string", "null"] }
+      }
+    },
+    "route": {
+      "type": "object",
+      "description": "RouterVo。类上有 @JsonInclude(NON_EMPTY)，值为空的键会整个消失，所以只有必定出现的键列进 required；键集本身是固定的，因此 additionalProperties: false。",
+      "additionalProperties": false,
+      "required": ["name", "path", "hidden", "meta"],
+      "properties": {
+        "name": { "type": "string" },
+        "path": { "type": "string" },
+        "hidden": { "type": "boolean" },
+        "component": { "type": ["string", "null"] },
+        "redirect": { "type": "string" },
+        "query": { "type": ["string", "null"] },
+        "alwaysShow": { "type": "boolean" },
+        "meta": { "$ref": "#/$defs/meta" },
+        "children": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/route" }
+        }
+      }
+    }
+  }
+}

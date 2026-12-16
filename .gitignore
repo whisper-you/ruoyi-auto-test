@@ -5,3 +5,5 @@ __pycache__/
 allure-results/
 allure-report/
 reports/
+
+perf/report/

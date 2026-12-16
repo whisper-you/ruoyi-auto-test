@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ruoyi-auto.test/contracts/get_info.json",
+  "title": "GET /getInfo 响应",
+  "description": "前端启动后第一件事就是拿它：权限码、角色、路由菜单和登录后的提示开关都从这里来。缺任何一个键前端都会报错，所以六个业务键全部 required。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "code",
+    "msg",
+    "user",
+    "roles",
+    "permissions",
+    "pwdChrtype",
+    "isDefaultModifyPwd",
+    "isPasswordExpired"
+  ],
+  "properties": {
+    "code": { "const": 200 },
+    "msg": { "type": "string" },
+    "user": { "$ref": "defs.json#/$defs/user" },
+    "roles": { "type": "array", "items": { "type": "string" } },
+    "permissions": { "type": "array", "items": { "type": "string" } },
+    "pwdChrtype": {
+      "type": ["string", "null"],
+      "description": "密码字符类型配置，值是字符串形式的数字（实测 \"0\"），不是 int"
+    },
+    "isDefaultModifyPwd": { "type": "boolean" },
+    "isPasswordExpired": { "type": "boolean" }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ruoyi-auto.test/contracts/login.json",
+  "title": "POST /login 响应",
+  "description": "登录成功只回 token，前端拿它写 cookie；字段少，所以整层严格。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["code", "msg", "token"],
+  "properties": {
+    "code": { "const": 200 },
+    "msg": { "type": "string" },
+    "token": { "type": "string", "minLength": 20 }
+  }
+}

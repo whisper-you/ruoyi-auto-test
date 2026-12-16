@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ruoyi-auto.test/contracts/dict_data_list.json",
+  "title": "GET /system/dict/data/type/{dictType} 响应",
+  "description": "按字典类型取选项，前端下拉框都靠它。注意这里不是分页信封：数据在 data 里，没有 total。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["code", "msg", "data"],
+  "properties": {
+    "code": { "const": 200 },
+    "msg": { "type": "string" },
+    "data": { "type": "array", "items": { "$ref": "defs.json#/$defs/dictData" } }
+  }
+}
